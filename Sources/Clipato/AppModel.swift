@@ -189,6 +189,7 @@ final class AppModel: ObservableObject {
     @Published var recordingMode: RecordingMode = .keyframes
     @Published var gifRecordingSettings = GIFRecordingSettings()
     @Published var videoFrameRate = 30.0
+    @Published var capturesSystemAudio = false
     @Published var threshold = 0.025
     @Published var maxDimension = 1920
     @Published var recordingBusy = false
@@ -1372,6 +1373,7 @@ final class AppModel: ObservableObject {
                     directory = output
                     let region: RecordingRegion
                     let mode: RecordingMode
+                    let capturesSystemAudio: Bool
                     if isGIFRecording {
                         guard let selection = try await screenshots.selectGIFRecordingRegion(settings: gifRecordingSettings) else {
                             throw CancellationError()
@@ -1379,9 +1381,10 @@ final class AppModel: ObservableObject {
                         region = selection.region
                         gifRecordingSettings = selection.settings
                         mode = .gif
+                        capturesSystemAudio = false
                         recordingTag = nil
                     } else {
-                        guard let selection = try await screenshots.selectRecordingRegion(mode: recordingMode) else {
+                        guard let selection = try await screenshots.selectRecordingRegion(mode: recordingMode, capturesSystemAudio: self.capturesSystemAudio) else {
                             notice = L("已取消录屏选区")
                             return
                         }
@@ -1389,6 +1392,8 @@ final class AppModel: ObservableObject {
                         recordingMode = selection.mode
                         recordingTag = selection.tag
                         mode = selection.mode
+                        capturesSystemAudio = selection.capturesSystemAudio
+                        if mode == .video { self.capturesSystemAudio = capturesSystemAudio }
                     }
                     try Task.checkCancellation()
                     selectingRecordingRegion = false
@@ -1407,7 +1412,7 @@ final class AppModel: ObservableObject {
                     try await recorder.start(display: display, region: region, directory: output,
                                              sampleRate: mode == .gif ? Double(gifRecordingSettings.frameRate) : mode == .video ? videoFrameRate : sampleRate,
                                              threshold: threshold, maxDimension: mode == .gif ? gifRecordingSettings.maximumDimension : maxDimension,
-                                             mode: mode, name: name, gifSettings: gifRecordingSettings)
+                                             mode: mode, name: name, gifSettings: gifRecordingSettings, capturesSystemAudio: capturesSystemAudio)
                     screenCapturePermissionError = nil
                     do { try recordingOverlay.show(region, mode: recorder.mode, tag: recordingTag) }
                     catch {

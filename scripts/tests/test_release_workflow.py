@@ -1,8 +1,10 @@
 """Run the workflow's source validation against real, isolated Git repositories."""
 
 import os
+import hashlib
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.version_file = self.root / "Sources/Clipato/Resources/Version.plist"
         self.version_file.parent.mkdir(parents=True)
         self.write_version("1.2.3", "4")
+        (self.root / "scripts").mkdir()
+        shutil.copyfile(WORKFLOW.parents[2] / "scripts/release_notes.py", self.root / "scripts/release_notes.py")
+        self.changelog = self.root / "CHANGELOG.md"
+        self.changelog.write_text("# 更新记录\n\n## 1.2.3\n\n### 新增\n\n- 录制工具栏功能提示。\n\n## 1.2.2\n\n- 上个版本的变化。\n", encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Release source")
         self.commit = self.git("rev-parse", "HEAD")
@@ -145,10 +151,84 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_tag_metadata_is_read_from_tagged_commit_instead_of_current_head(self):
         self.tag("v1.2.3-nightly.4")
         self.write_version("2.0.0", "5")
+        self.changelog.write_text("## 2.0.0\n\n- 后续版本的功能。\n", encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Later version")
         values = self.assert_valid("nightly", tag="v1.2.3-nightly.4")
         self.assertEqual(values["sha"], self.commit)
+
+    def test_release_rejects_missing_empty_or_duplicate_version_changes_before_build(self):
+        for content in ("## 1.2.2\n\n- 旧功能。\n", "## 1.2.3\n\n### 新增\n", "## 1.2.3\n\n- 一个功能。\n\n## 1.2.3\n\n- 重复版本。\n"):
+            with self.subTest(content=content):
+                self.changelog.write_text(content, encoding="utf-8")
+                self.git("add", ".")
+                self.git("commit", "--quiet", "-m", "Invalid version changes")
+                self.tag("v1.2.3")
+                result, values = self.run_prepare(tag="v1.2.3")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("CHANGELOG.md", result.stderr)
+                self.assertIn("1.2.3", result.stderr)
+                self.assertEqual(values, {})
+                self.git("tag", "--delete", "v1.2.3")
+
+    def test_later_head_notes_cannot_repair_missing_changes_in_the_release_tag(self):
+        self.changelog.write_text("## 1.2.2\n\n- 旧功能。\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Release without current changes")
+        self.tag("v1.2.3")
+        self.changelog.write_text("## 1.2.3\n\n- 后补功能记录。\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "Later changelog")
+        result, values = self.run_prepare(tag="v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CHANGELOG.md", result.stderr)
+        self.assertEqual(values, {})
+
+    def test_artifact_only_build_does_not_require_release_changes(self):
+        self.changelog.unlink()
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", "Build without release changes")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.assert_valid("stable", event="workflow_dispatch")
+
+    def test_release_body_contains_version_changes_before_existing_installation_notes(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        step = source.split("      - name: Verify assets and publish Release\n", 1)[1]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1]).split("\ngh release create ", 1)[0]
+        assets = self.root / "release-assets"
+        assets.mkdir()
+        for architecture in ("arm64", "x86_64"):
+            image = assets / f"Clipato-1.2.3-4-{architecture}.dmg"
+            image.write_bytes(architecture.encode("ascii"))
+            digest = hashlib.sha256(image.read_bytes()).hexdigest()
+            image.with_suffix(".dmg.sha256").write_text(f"{digest}  {image.name}\n", encoding="utf-8")
+        binary = self.root / "bin"
+        binary.mkdir()
+        checksum = binary / "sha256sum"
+        checksum.write_text(
+            f"#!{sys.executable}\n"
+            "import hashlib, pathlib, sys\n"
+            "expected, name = pathlib.Path(sys.argv[2]).read_text().strip().split('  ', 1)\n"
+            "sys.exit(0 if hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() == expected else 1)\n",
+            encoding="utf-8",
+        )
+        checksum.chmod(0o755)
+        for channel in ("stable", "nightly"):
+            with self.subTest(channel=channel):
+                environment = dict(os.environ, VERSION="1.2.3", BUILD="4", CHANNEL=channel, RUNNER_TEMP=str(self.root),
+                                   PATH=str(binary) + os.pathsep + os.environ["PATH"])
+                result = subprocess.run(["bash", "-e", "-c", script], cwd=assets, env=environment,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                body = (self.root / "release-notes.md").read_text(encoding="utf-8")
+                self.assertTrue(body.startswith("## 本次更新\n"))
+                self.assertIn("录制工具栏功能提示。", body)
+                self.assertNotIn("上个版本的变化", body)
+                self.assertLess(body.index("## 本次更新"), body.index("## 下载"))
+                self.assertIn(f"渠道：{channel.title()}", body)
+                self.assertIn("## 安装说明", body)
+                self.assertIn("-arm64.dmg", body)
+                self.assertIn("-x86_64.dmg", body)
 
 
 if __name__ == "__main__":

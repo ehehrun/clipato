@@ -42,7 +42,17 @@ struct RecordingSettingsSection: View {
                  ? L("连续录制所选区域，保存为 MP4。")
                  : L("画面变化时保存新帧，静止时延长上一帧。保留 PNG、时间轴与播放器，可导出 MP4 / GIF。"))
                 .consoleFont(11).foregroundStyle(Palette.muted)
-            Text(L("录屏不支持录音，主要用于后续按帧截取图片。"))
+            if model.recordingMode == .video {
+                Toggle(L("录制系统声音"), isOn: $model.capturesSystemAudio)
+                    .toggleStyle(.checkbox)
+                    .disabled(parametersDisabled || !KeyframeRecorder.supportsSystemAudio)
+                    .accessibilityIdentifier("recording-system-audio")
+                Text(KeyframeRecorder.supportsSystemAudio
+                     ? L("默认关闭。开启后录制系统播放的声音，不采集麦克风。")
+                     : L("录制系统声音需要 macOS 27 或更高版本。"))
+                    .consoleFont(11).foregroundStyle(Palette.muted)
+            }
+            Text(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"))
                 .consoleFont(11).foregroundStyle(Palette.muted)
             DisclosureGroup(L("高级选项"), isExpanded: $showAdvanced) {
                 VStack(alignment: .leading, spacing: 14) {

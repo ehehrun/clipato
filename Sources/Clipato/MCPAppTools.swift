@@ -17,7 +17,7 @@ enum MCPAppTools {
             MCPTool.define("permissions", "Read screen capture permission preflight and application identity; does not request permission or capture content.", properties: [:], readOnly: true),
             MCPTool.define("displays", "List available displays. Requires macOS screen recording permission.", properties: [:], readOnly: true),
             MCPTool.define("screenshot", "Capture a display or fixed rectangle to PNG without interactive selection. Optional vault explicitly saves a copy; privacy mode still prevents recent-history updates. Explicit overwrite replaces an existing output; MCP vault imports do not run automatic quota cleanup.", properties: ["output": file, "displayID": display, "rect": rect, "vault": ["type": "boolean", "default": false], "tag": tags, "overwrite": overwrite], required: ["output"], destructive: true),
-            MCPTool.define("record", "Record a display or fixed rectangle for a required bounded duration. No audio or interactive selection. Cancellation stops and finalizes the recording at output. Output directory must not exist or be empty. keyframes writes PNG/manifest.json/player.html; video writes recording.mp4.", properties: ["output": file, "displayID": display, "rect": rect, "duration": number(0.01, 3600), "mode": choice(["keyframes", "video"]), "fps": ["type": "integer", "enum": [1, 2, 4, 15, 30, 60], "description": "keyframes: 1/2/4, default 2. video: 15/30/60, default 30."], "threshold": number(0, 1), "maxDimension": number(1, 16_384, integer: true), "tag": tags], required: ["output", "duration"]),
+            MCPTool.define("record", "Record a display or fixed rectangle for a required bounded duration. No interactive selection. System audio is off by default; capturesSystemAudio opts in for video on macOS 27+, never microphone audio. Cancellation stops and finalizes the recording at output. Output directory must not exist or be empty. keyframes writes PNG/manifest.json/player.html; video writes recording.mp4.", properties: ["output": file, "displayID": display, "rect": rect, "duration": number(0.01, 3600), "mode": choice(["keyframes", "video"]), "fps": ["type": "integer", "enum": [1, 2, 4, 15, 30, 60], "description": "keyframes: 1/2/4, default 2. video: 15/30/60, default 30."], "threshold": number(0, 1), "maxDimension": number(1, 16_384, integer: true), "capturesSystemAudio": ["type": "boolean", "default": false, "description": "Video mode on macOS 27+ only. Capture system playback audio; never the microphone."], "tag": tags], required: ["output", "duration"]),
             MCPTool.define("collage", "Render images in supplied order to one PNG. grid uses rows/columns; flow packs to columns and does not accept rows. Original files remain unchanged; explicit overwrite replaces an existing output.", properties: ["files": files, "output": file, "mode": choice(["grid", "flow"]), "rows": number(1, 64, integer: true), "columns": number(1, 64, integer: true), "scale": number(0.05, 4), "maxWidth": number(1, 8192, integer: true), "maxHeight": number(1, 8192, integer: true), "spacing": number(0, 512, integer: true), "overwrite": overwrite], required: ["files", "output"], destructive: true),
             MCPTool.define("stitch", "Vertically stitch ordered images to PNG using the existing overlap detector. Uncertain or duplicate seams remain separate and are reported as warnings. Manual overlaps/offsets contain one integer per seam; negative overlaps leave gaps. Does not modify originals; explicit overwrite replaces an existing output.", properties: ["files": files.merging(["maxItems": 256]) { _, new in new }, "output": file, "minimumOverlap": number(1, 32_768, integer: true), "maximumOverlap": number(0, 32_768, integer: true), "overlaps": integerArray, "offsets": integerArray, "overwrite": overwrite], required: ["files", "output"], destructive: true),
             MCPTool.define("export_images", "Export ordered images as PNG/JPEG files into a directory, one multi-page PDF, ZIP, or MP4/GIF. PNG is lossless (quality 100); video accepts fps/maxDimension instead of quality/zip. Transactional output, originals retained. Explicit overwrite replaces existing outputs.", properties: ["files": files, "output": file, "format": choice(["png", "jpeg", "pdf", "mp4", "gif"]), "quality": number(1, 100, integer: true), "zip": ["type": "boolean"], "fps": number(1, 30, integer: true), "maxDimension": number(1, 4096, integer: true), "overwrite": overwrite], required: ["files", "output"], destructive: true),
@@ -256,7 +256,13 @@ enum MCPAppTools {
         let fps = input.values["fps"] == nil ? nil : try input.int("fps", default: mode.defaultFrameRate, range: 1...60)
         let threshold = input.values["threshold"] == nil ? nil : try input.double("threshold", default: 0.025, range: 0...1)
         let maximum = try input.int("maxDimension", default: 1920, range: 1...16_384)
-        let frameRate = try ClipatoCLI.recordingFrameRate(mode: mode, fps: fps, threshold: threshold, maxDimension: maximum)
+        let capturesSystemAudio = try input.bool("capturesSystemAudio")
+        let frameRate: Int
+        do {
+            frameRate = try ClipatoCLI.recordingFrameRate(mode: mode, fps: fps, threshold: threshold,
+                                                       maxDimension: maximum, capturesSystemAudio: capturesSystemAudio)
+        }
+        catch { throw MCPError.invalidArguments(error.localizedDescription) }
         let tag = try assetTag(input)
         try ClipatoCLI.checkRecordingOutput(output)
         let displayID = try selectedDisplay(input)
@@ -267,7 +273,7 @@ enum MCPAppTools {
         let region = suppliedRegion ?? RecordingRegion(displayID: displayID, rect: CGRect(x: 0, y: 0, width: display.width, height: display.height))
         try region.validate(displayID: displayID, displaySize: CGSize(width: display.width, height: display.height))
         try AutomationAccess.check()
-        try await recorder.start(display: display, region: region, directory: output, sampleRate: Double(frameRate), threshold: threshold ?? 0.025, maxDimension: maximum, mode: mode)
+        try await recorder.start(display: display, region: region, directory: output, sampleRate: Double(frameRate), threshold: threshold ?? 0.025, maxDimension: maximum, mode: mode, capturesSystemAudio: capturesSystemAudio)
         let delay = Task { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
         var failure: Error?
         recorder.onFailure = { error in failure = error; delay.cancel() }

@@ -1332,3 +1332,17 @@
 "GIF 已复制到剪贴板，未保存到保管箱" = "GIF copied to the clipboard without saving to the Vault";
 "GIF 无法写入剪贴板。" = "Could not copy the GIF to the clipboard.";
 "GIF 无声音，完成后复制到剪贴板；隐私模式下不自动保存到保管箱。" = "GIF recordings have no audio and are copied to the clipboard when finished. Privacy Mode prevents automatic saving to the Vault.";
+
+"录制系统声音" = "Record System Audio";
+"macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。" = "On macOS 27 or later, full video can include system audio. Keyframes and GIFs are silent; microphone input is not captured.";
+"默认关闭。开启后录制系统播放的声音，不采集麦克风。" = "Off by default. When enabled, records the sound playing on your Mac without capturing the microphone.";
+"录制系统声音需要 macOS 27 或更高版本。" = "Recording system audio requires macOS 27 or later.";
+"系统声音仅支持完整视频录制。" = "System audio is supported only for full-video recording.";
+"截图与录屏共用此权限。macOS 27 及以上的完整视频可选录制系统声音，不采集麦克风。" = "Screenshots and recordings share this permission. On macOS 27 or later, full video can include system audio; microphone input is not captured.";
+"截图与录屏需要屏幕录制权限；macOS 27 及以上的完整视频可选录制系统声音，不采集麦克风。系统请求时允许 Clipato；如果系统要求重启应用，退出后重新打开。全局快捷键无需辅助功能权限。" = "Screenshots and recordings require Screen Recording permission. On macOS 27 or later, full video can include system audio without capturing the microphone. Allow Clipato when prompted. If macOS requests an app restart, quit and reopen it. Global shortcuts do not require Accessibility permission.";
+"%@ · macOS 14+ · 数据保存在本机\n截图、录屏完成后不会自动打开控制台；请从状态栏菜单打开。\n跨屏选区与保管箱 OCR 检索暂未加入。" = "%@ · macOS 14+ · Your data stays on this Mac\nThe console stays closed after a screenshot or recording. Open it from the menu bar.\nSelections spanning displays and Vault-wide OCR search are not yet supported.";
+"当前系统不支持 AAC 系统声音编码。" = "This system does not support AAC encoding for system audio.";
+"系统声音数据无效，无法继续录制。" = "The system audio data is invalid. Recording cannot continue.";
+"AAC 编码器无法继续写入系统声音。" = "The AAC encoder could not continue writing system audio.";
+"系统声音编码器未能及时处理音频，录制未完成。" = "The system audio encoder could not process audio in time. The recording was not completed.";
+"无法处理系统声音数据（CoreMedia %d）。" = "Could not process system audio data (CoreMedia %d).";

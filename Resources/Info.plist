@@ -18,7 +18,7 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>NSScreenCaptureUsageDescription</key><string>Clipato 需要屏幕录制权限来截取画面和保存关键帧录屏。图片和录制只保存在本机。</string>
+    <key>NSScreenCaptureUsageDescription</key><string>Clipato 需要屏幕录制权限来截图和录屏；macOS 27 及以上可按用户选择同时采集系统声音，不采集麦克风。图片和录制只保存在本机。</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>UTExportedTypeDeclarations</key>
     <array>

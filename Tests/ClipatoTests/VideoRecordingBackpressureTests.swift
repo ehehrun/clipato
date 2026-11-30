@@ -14,18 +14,30 @@ final class VideoRecordingBackpressureTests: XCTestCase {
         try await verifyResumedSnapshot(drainOnFrame: true)
     }
 
-    private func verifyResumedSnapshot(drainOnFrame: Bool) async throws {
+    func testPausedSystemAudioAndStaticResumeSnapshotDrainTogetherAtFinish() async throws {
+        try await verifyResumedSnapshot(drainOnFrame: false, capturesSystemAudio: true)
+    }
+
+    private func verifyResumedSnapshot(drainOnFrame: Bool, capturesSystemAudio: Bool = false) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Clipato-backpressure-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let red = try pixels(blue: 0, green: 0, red: 255)
         let blue = try pixels(blue: 255, green: 0, red: 0)
         let writer = try VideoRecordingWriter(directory: directory, started: time(100), sampleRate: 60,
-            width: 4096, height: 3072, onFrame: { _ in }, onFailure: { error, _ in XCTFail(error.localizedDescription) })
+            width: 4096, height: 3072, onFrame: { _ in }, onFailure: { error, _ in XCTFail(error.localizedDescription) },
+            capturesSystemAudio: capturesSystemAudio)
         // Reuse immutable pixels: the burst exercises the real H.264 encoder without allocating 500 images.
         let buffers = try (0..<500).map { try sample(red, at: 100 + Double($0) / 60) }
+        let audio: [CMSampleBuffer]
+        if capturesSystemAudio {
+            audio = try (0..<20).map {
+                try systemAudioSample(at: 109.5 + Double($0 * 1024) / 48_000, count: 1024, amplitude: 0.4, planar: true)
+            }
+        } else { audio = [] }
         writer.queue.sync {
             for buffer in buffers { writer.append(buffer) }
+            for buffer in audio { writer.appendAudio(buffer) }
             writer.pause(at: time(110))
         }
         await writer.resume(at: time(120))
@@ -41,6 +53,13 @@ final class VideoRecordingBackpressureTests: XCTestCase {
         let asset = AVURLAsset(url: directory.appendingPathComponent("recording.mp4"))
         let duration = try await asset.load(.duration)
         XCTAssertEqual(CMTimeGetSeconds(duration), 12, accuracy: 0.002)
+        if capturesSystemAudio {
+            let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            XCTAssertEqual(audioTracks.count, 1)
+            let audioTrack = try XCTUnwrap(audioTracks.first)
+            let range = try await audioTrack.load(.timeRange)
+            XCTAssertLessThanOrEqual(CMTimeGetSeconds(range.end), 10)
+        }
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)

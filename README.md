@@ -49,7 +49,7 @@ Copy the complete `Clipato.app` from the DMG to any local folder to run it; `App
 4. Press `F2` to pin your latest image to the desktop.
 5. Click the menu bar icon and choose **Console** to browse screenshots, recordings, and collections.
 
-macOS may call the permission page **Screen & System Audio Recording**; this is the system's category name. Clipato captures only the screen, does not capture system audio, and does not request microphone permission.
+macOS may call the permission page **Screen & System Audio Recording**; this is the system's category name. On macOS 27 or later, full-video recording can optionally include system audio, which is off by default. Screenshots, keyframes, and GIF recordings capture no audio, and Clipato does not request microphone permission.
 
 ### Default shortcuts
 
@@ -136,7 +136,7 @@ Drag the thumbnails at the top to reorder images. The preview supports zooming a
 
 ## Screen recording
 
-Screen recording **does not support audio recording and captures neither system sound nor microphone input**. Recordings are mainly intended for later review and capturing still images from individual frames.
+On **macOS 27 or later**, full-video recording can optionally include **the sound playing on your Mac** for reviewing screen activity and capturing still images later. System audio is off by default; microphone input is not captured. Keyframes and GIF recordings remain silent.
 
 ### Choose a recording type
 
@@ -144,8 +144,10 @@ Open **System Settings → Recordings** to choose the type for your next recordi
 
 | Recording type | Best for | Saved content |
 | --- | --- | --- |
-| Direct recording · MP4 | Continuous screen activity for later review and frame captures | An MP4 video |
+| Direct recording · MP4 | Continuous screen activity for later review and frame captures | An MP4 video, optionally with system audio |
 | Keyframes | Documents, slides, and instructions with infrequent screen changes | Images saved when the screen changes, plus a timeline; exportable as MP4 or GIF |
+
+On macOS 27 or later, enable **Record System Audio** under **System Settings → Recordings → Direct recording · MP4**, or turn on the speaker button on the selection toolbar before starting. This option applies only to full video; pausing and resuming keeps audio and video together. On macOS 26 or earlier, the option is disabled with a note about the required system version.
 
 **Advanced Options** is collapsed by default. Expand it to adjust the frame rate, maximum dimension, and other parameters. Keyframe sampling supports 1, 2, or 4 frames per second; a lower change threshold records smaller changes.
 
@@ -329,7 +331,7 @@ Screenshots and recordings use separate number sequences that continue after res
 
 ### Permission status
 
-Open **Security Settings → Permissions → Screen Recording** to see **Authorized / Not Authorized**. Choose **Grant Access** when permission is missing or **Manage Permissions** when it is granted; both open the relevant macOS settings page. Screenshots and recordings share this permission. Clipato captures only the screen, not system audio or microphone input.
+Open **Security Settings → Permissions → Screen Recording** to see **Authorized / Not Authorized**. Choose **Grant Access** when permission is missing or **Manage Permissions** when it is granted; both open the relevant macOS settings page. Screenshots and recordings share this permission. On macOS 27 or later, full-video recording can optionally include system audio; microphone input is not captured.
 
 The draggable `Clipato.app` card in Security Settings points to the app you are currently using. If the system page does not accept a drop, click **+** in the Screen Recording list, select the current app, and turn its switch on. The app can be in any local folder. Returning to Clipato refreshes the status; if it still shows Not Authorized, quit Clipato completely and reopen it.
 
@@ -436,7 +438,7 @@ File size depends on the format, image contents, and encoding quality. PNG prese
 
 ### What limitations should I know about?
 
-- Screen recording does not support audio recording. Capture and recording areas cannot span multiple displays.
+- System audio is available only for full-video recording on macOS 27 or later. Keyframes and GIF recordings are silent, and microphone recording is not supported. Capture and recording areas cannot span multiple displays.
 - Image processing and similarity detection use only the first frame of animated images.
 - Live Text depends on system support. Text search across the entire Vault is not currently available.
 - Similarity detection requires human review. Stitching screenshots with complex content may need manual adjustments.

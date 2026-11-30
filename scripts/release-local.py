@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 
+from release_notes import version_changes
+
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = ROOT / "Sources/Clipato/Resources/Version.plist"
@@ -241,8 +243,12 @@ def release_title(version, build, channel="stable"):
 
 
 def release_notes(version, build, commit, architectures, channel="stable"):
+    try:
+        changes = version_changes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), version)
+    except (OSError, ValueError) as error:
+        raise ReleaseError(f"请补齐当前版本的功能更新记录：{error}") from error
     names = {"arm64": "Apple Silicon（M 系列芯片）", "x86_64": "Intel"}
-    lines = [f"# {release_title(version, build, channel)}", ""]
+    lines = [f"# {release_title(version, build, channel)}", "", "## 本次更新", "", changes, "## 下载", ""]
     lines.extend(f"- {names[architecture]}：`-{architecture}.dmg`。" for architecture in architectures)
     lines.extend([
         "- 要求 macOS 14 或以上。",
@@ -347,6 +353,7 @@ def main():
     paths = asset_paths(version, build, architectures)
     commit = git("rev-parse", "HEAD")
     remote, repository = github_destination() if upload else (None, None)
+    notes = release_notes(version, build, commit, architectures, channel) if upload else ""
     print(f"\n{release_title(version, build, channel)}")
     print(f"Tag：{release_tag(version, build, channel)}")
     print("签名：ad hoc · 未公证")
@@ -356,21 +363,23 @@ def main():
     print(f"GitHub：{'创建 Release 并公开发布到 ' + repository if upload else '仅本地构建'}")
     print(f"输出：{ROOT / 'dist'}")
     if arguments.dry_run:
+        if upload:
+            print(f"\n更新说明：\n{notes}")
         print("\n仅预览，未执行任何操作。")
         return
 
     existing = [str(path) for path in paths if path.exists()]
     if existing and not backup:
         raise ReleaseError("同名产物已存在，请勾选备份或修改版本/构建号：\n" + "\n".join(existing))
-    notes = ""
     if upload:
         check_source(commit)
         if shutil.which("gh") is None:
             raise ReleaseError("未安装 GitHub CLI。请先运行 brew install gh，然后 gh auth login。")
         subprocess.run(["gh", "auth", "status", "--hostname", "github.com"], cwd=ROOT, check=True)
         check_new_tag(release_tag(version, build, channel), remote)
-        notes_input = input("更新说明 Markdown 文件路径（留空自动生成）：").strip()
-        notes = Path(notes_input).expanduser().read_text(encoding="utf-8") if notes_input else release_notes(version, build, commit, architectures, channel)
+        notes_input = input("补充说明 Markdown 文件路径（留空仅使用 CHANGELOG.md）：").strip()
+        if notes_input:
+            notes += "\n## 补充说明\n\n" + Path(notes_input).expanduser().read_text(encoding="utf-8")
     if tests:
         subprocess.run([str(ROOT / "scripts/test.sh"), "-c", "release", "--disable-swift-testing"], cwd=ROOT, check=True)
     if upload:

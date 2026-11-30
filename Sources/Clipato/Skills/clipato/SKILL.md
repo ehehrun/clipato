@@ -1,6 +1,6 @@
 ---
 name: clipato
-description: Use the local Clipato macOS app to capture screens, record silent video or keyframes, process images in batches, and manage its vault and collections. Use for Clipato media workflows in a local terminal, including compression, resizing, conversion, grid splitting, duplicate detection, and ordered batch renaming.
+description: Use the local Clipato macOS app to capture screens, record video or keyframes, process images in batches, and manage its vault and collections. Use for Clipato media workflows in a local terminal, including compression, resizing, conversion, grid splitting, duplicate detection, and ordered batch renaming.
 ---
 
 # Clipato
@@ -106,7 +106,7 @@ Screen capture and recording require macOS screen-recording permission; ordinary
 image processing does not. `permissions` checks the current process and app
 identity without capturing content or requesting access. If denied, direct the
 user to Clipato's **安全设置 → 屏幕录制 → 去授权** and stop repeating captures.
-Recording is silent: neither the microphone nor system audio is collected.
+Recording is silent by default. When the user requests system playback audio, use `--mode video --system-audio` on macOS 27 or later. Microphone audio is never collected; keyframe recordings remain silent.
 
 Disabling automation cancels ongoing external tasks and rejects further business
 calls. Report cancellation or the returned error directly. Re-enabling access

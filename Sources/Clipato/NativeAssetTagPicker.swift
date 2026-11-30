@@ -7,6 +7,7 @@ final class NativeAssetTagPicker: NSPopUpButton {
     private var hoverArea: NSTrackingArea?
     private var isHovered = false
     private var actionToolTip: String?
+    var usesToolbarTooltips = false { didSet { updateToolTip() } }
     var onChange: ((AssetTag?) -> Void)?
 
     var assetTag: AssetTag? {
@@ -43,7 +44,7 @@ final class NativeAssetTagPicker: NSPopUpButton {
     override var alignmentRectInsets: NSEdgeInsets { .init(top: 0, left: 0, bottom: 0, right: 0) }
     override var intrinsicContentSize: NSSize { NSSize(width: preferredWidth, height: 28) }
     override var toolTip: String? {
-        get { super.toolTip }
+        get { usesToolbarTooltips ? accessibilityHelp() : super.toolTip }
         set { actionToolTip = newValue; updateToolTip() }
     }
     override func accessibilityValue() -> Any? { assetTag?.title ?? L("无标签") }
@@ -52,7 +53,9 @@ final class NativeAssetTagPicker: NSPopUpButton {
     var preferredWidth: CGFloat { 46 }
 
     private func updateToolTip() {
-        super.toolTip = actionToolTip.map { "\($0) · \(assetTag?.title ?? L("无标签"))" }
+        let text = actionToolTip.map { "\($0) · \(assetTag?.title ?? L("无标签"))" }
+        super.toolTip = usesToolbarTooltips ? nil : text
+        setAccessibilityHelp(text)
     }
 
     override func updateTrackingAreas() {

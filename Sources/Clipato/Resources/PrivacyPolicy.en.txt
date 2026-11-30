@@ -8,7 +8,7 @@ This notice is available inside the app without an internet connection. It is a 
 
 Clipato captures screenshots and screen recordings only when a capture operation is started through the app or an authorized local automation call. macOS Screen Recording permission is required. The screen may include personal or confidential information visible in other apps. Select the capture area carefully.
 
-Clipato captures images only. It does not capture system audio or microphone input and does not request microphone or camera access. Recording status and controls are shown while recording.
+Clipato captures images without audio by default. On macOS 27 or later, users can explicitly enable system playback audio for full-video recording. Recordings on macOS 26 or earlier, keyframes, and GIFs remain silent. Clipato never captures microphone input or requests microphone or camera access. Recording status and controls are shown while recording.
 
 The app processes images, keyframes, videos, thumbnails, duplicate and similar-image comparisons, and text selection on the Mac. The current app contains no built-in account service, advertising SDK, analytics SDK, or automatic upload of screen content, vault files, or access logs to the developer. This does not control sharing by other apps, operating-system services, or a client you choose to use.
 

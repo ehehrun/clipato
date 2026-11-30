@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "release-local.py"
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("release_local", SCRIPT)
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
@@ -40,6 +41,7 @@ class LocalReleaseTests(unittest.TestCase):
         self.git("config", "tag.gpgsign", "false")
         (self.root / ".gitignore").write_text("dist/\n.build/\n", encoding="utf-8")
         (self.root / "source.swift").write_text("let version = 1\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text("## 1.2.3\n\n### 新增\n\n- 工具栏功能提示。\n\n## 1.2.2\n\n- 旧功能。\n", encoding="utf-8")
         self.version_file = self.root / "Sources/Clipato/Resources/Version.plist"
         self.version_file.parent.mkdir(parents=True)
         with self.version_file.open("wb") as stream:
@@ -111,6 +113,45 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertEqual(self.remote_git("tag", "--list"), "")
         self.assertEqual(self.remote_git("rev-parse", "refs/heads/main"), self.initial_commit)
         self.assertFalse(self.calls.exists())
+
+    def test_release_notes_include_only_current_changes_before_download_information(self):
+        for channel in ("stable", "nightly"):
+            with self.subTest(channel=channel):
+                notes = release.release_notes("1.2.3", "4", self.initial_commit, ["arm64", "x86_64"], channel)
+                self.assertIn("工具栏功能提示。", notes)
+                self.assertNotIn("旧功能。", notes)
+                self.assertLess(notes.index("## 本次更新"), notes.index("## 下载"))
+                self.assertIn(channel.title(), notes)
+
+    def run_plan(self, upload):
+        def choose(function, version, build, selected, channel):
+            selected[4] = upload
+            return "continue"
+        output = io.StringIO()
+        directory = Path.cwd()
+        try:
+            with contextlib.redirect_stdout(output), patch.object(sys.stdin, "isatty", return_value=True), \
+                 patch.object(sys.stdout, "isatty", return_value=True), \
+                 patch.object(sys, "argv", [str(SCRIPT), "--dry-run"]), \
+                 patch.object(release.curses, "wrapper", side_effect=choose), \
+                 patch.object(release, "github_destination", return_value=(str(self.origin), "example/clipato")):
+                release.main()
+        finally:
+            os.chdir(directory)
+        return output.getvalue()
+
+    def test_publication_dry_run_previews_changes_without_publishing(self):
+        output = self.run_plan(upload=True)
+        self.assertIn("## 本次更新", output)
+        self.assertIn("工具栏功能提示。", output)
+        self.assert_no_release_mutation()
+
+    def test_missing_changes_block_publication_preview_but_allow_a_local_build_plan(self):
+        (self.root / "CHANGELOG.md").unlink()
+        with self.assertRaisesRegex(release.ReleaseError, "CHANGELOG.md"):
+            self.run_plan(upload=True)
+        self.assertIn("仅本地构建", self.run_plan(upload=False))
+        self.assert_no_release_mutation()
 
     def test_checksum_rejects_content_and_filename_mismatches(self):
         paths = self.assets()
@@ -385,6 +426,7 @@ class VersionEditingTests(unittest.TestCase):
         script = self.root / "scripts/release-local.py"
         script.parent.mkdir(exist_ok=True)
         script.write_bytes(SCRIPT.read_bytes())
+        (script.parent / "release_notes.py").write_bytes((SCRIPT.parent / "release_notes.py").read_bytes())
         self.bin = self.root / "bin"
         self.bin.mkdir(exist_ok=True)
         self.external_calls = self.root / "external-calls"

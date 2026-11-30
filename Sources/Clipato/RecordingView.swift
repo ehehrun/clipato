@@ -76,7 +76,7 @@ struct RecordingView: View {
             }
             .frame(height: 28 * max(1, fontScale)).padding(.horizontal, 24).padding(.vertical, 10)
             HStack(spacing: 12) {
-                Label(L("录屏不支持录音，主要用于后续按帧截取图片。"), systemImage: "mic.slash")
+                Label(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"), systemImage: "speaker.wave.2")
                     .consoleFont(11).foregroundStyle(Palette.muted)
                 Spacer(minLength: 8)
                 Button { model.toggleGIFRecording() } label: {
@@ -538,7 +538,7 @@ struct GuideView: View {
                         guideAnimation(.sidebarResize, detail: L("拖动侧栏与内容之间的分隔线调整宽度，松开后保留设置。"), viewport: geometry.size)
                     }
                     guideSection(L("录屏与导出")) {
-                        Text(L("录屏不支持录音，主要用于后续按帧截取图片。"))
+                        Text(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"))
                         shortcut(L("开始 / 停止 GIF 录制"), action: .toggleGIFRecording,
                                  detail: L("GIF 无声音，完成后复制到剪贴板；隐私模式下不自动保存到保管箱。"))
                         shortcut(L("开始 / 停止录屏"), action: .toggleRecording, detail: L("按所选方式直接录为 MP4，或保存关键帧幻灯片。框选并调整范围后点击开始，Esc 取消选区。绿框标记录制区域，浮动条可暂停、继续或停止；也可再次按快捷键停止。暂停不计时、不保存画面。"))
@@ -546,7 +546,7 @@ struct GuideView: View {
                         Text(L("录屏排除 Clipato 窗口和绿色边框。关键帧用于变化较少的内容，采样间隔内的快速动画可能略过。"))
                     }
                     guideSection(L("首次使用")) {
-                        Text(L("截图与录屏需要屏幕录制权限，不采集系统音频或麦克风。系统请求时允许 Clipato；如果系统要求重启应用，退出后重新打开。全局快捷键无需辅助功能权限。"))
+                        Text(L("截图与录屏需要屏幕录制权限；macOS 27 及以上的完整视频可选录制系统声音，不采集麦克风。系统请求时允许 Clipato；如果系统要求重启应用，退出后重新打开。全局快捷键无需辅助功能权限。"))
                         Button(L("打开屏幕录制权限设置")) { model.openScreenPermissions() }.buttonStyle(QuietButtonStyle())
                     }
                     if !DistributionChannel.isAppStore {
@@ -559,7 +559,7 @@ struct GuideView: View {
                             }.buttonStyle(QuietButtonStyle())
                         }
                     }
-                    Text(L("\(AppVersion.displayName) · macOS 14+ · 数据保存在本机\n截图、录屏完成后不会自动打开控制台；请从状态栏菜单打开。\n跨屏选区、OCR 与音频录制暂未加入。"))
+                    Text(L("\(AppVersion.displayName) · macOS 14+ · 数据保存在本机\n截图、录屏完成后不会自动打开控制台；请从状态栏菜单打开。\n跨屏选区与保管箱 OCR 检索暂未加入。"))
                         .consoleFont(11).foregroundStyle(Palette.muted).lineSpacing(4)
                 }.padding(24).frame(maxWidth: 960, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

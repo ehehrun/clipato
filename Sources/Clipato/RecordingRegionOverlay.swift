@@ -51,6 +51,7 @@ final class RecordingRegionOverlay {
             toolbar.hidesOnDeactivate = false
             toolbar.worksWhenModal = true
             toolbar.becomesKeyOnlyIfNeeded = true
+            toolbar.acceptsMouseMovedEvents = true
             toolbar.level = .screenSaver
             toolbar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             toolbar.animationBehavior = .none
@@ -141,9 +142,9 @@ private final class RecordingRegionBorderView: NSView {
 }
 
 @MainActor
-final class RecordingControlsView: NSVisualEffectView {
+final class RecordingControlsView: ToolbarTooltipsView {
     private let status = NSTextField(labelWithString: L("正在录屏"))
-    private let modeIcon = NSImageView()
+    private let modeIcon = RecordingModeIcon()
     private let metrics = NSTextField(labelWithString: L("00:00 · 0 帧"))
     private let indicator = NSImageView()
     private let pause = RecordingControlButton(title: "", target: nil, action: nil)
@@ -222,6 +223,7 @@ final class RecordingControlsView: NSVisualEffectView {
         stop.setAccessibilityIdentifier("recording-stop")
         stop.setContentHuggingPriority(.required, for: .horizontal)
         tagPicker.font = .systemFont(ofSize: 12)
+        tagPicker.usesToolbarTooltips = true
         tagPicker.setAccessibilityIdentifier("recording-tag")
         tagPicker.toolTip = L("为这次录制设置颜色标签")
         tagPicker.widthAnchor.constraint(equalToConstant: tagPicker.preferredWidth).isActive = true
@@ -245,6 +247,7 @@ final class RecordingControlsView: NSVisualEffectView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func reset(canStop: Bool, canPause: Bool, mode: RecordingMode = .keyframes, tag: AssetTag? = nil) {
+        dismissTooltip()
         self.canStop = canStop
         self.canPause = canPause
         self.mode = mode
@@ -278,11 +281,13 @@ final class RecordingControlsView: NSVisualEffectView {
     }
 
     func setStopping() {
+        dismissTooltip()
         stopping = true
         updateControls()
     }
 
     @objc private func updateLanguage() {
+        dismissTooltip()
         tagPicker.updateLanguage()
         updateModeIcon()
         metrics.stringValue = L("\(formattedTime) · \(frameCount) 帧")
@@ -341,8 +346,15 @@ final class RecordingControlsView: NSVisualEffectView {
     }
 }
 
-private final class RecordingControlButton: NSButton {
+private final class RecordingControlButton: ToolbarHelpButton {
     // Symbol optical insets must not expand the fixed toolbar hit target.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class RecordingModeIcon: NSImageView {
+    override var toolTip: String? {
+        get { accessibilityHelp() }
+        set { setAccessibilityHelp(newValue) }
+    }
 }

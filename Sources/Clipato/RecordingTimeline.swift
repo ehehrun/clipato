@@ -11,6 +11,7 @@ struct RecordingTimeline {
     }
 
     var isPaused: Bool { segmentStarted == nil }
+    var activeSegmentStart: CMTime? { segmentStarted }
 
     func elapsed(at hostTime: CMTime) -> CMTime {
         guard let segmentStarted else { return recorded }

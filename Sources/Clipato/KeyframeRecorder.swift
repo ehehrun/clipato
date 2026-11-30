@@ -51,6 +51,18 @@ final class KeyframeRecorder: ObservableObject {
     private var startupFailure: Error?
     private var stoppingTask: Task<URL, Error>?
 
+    nonisolated static let supportsSystemAudio = supportsSystemAudio(on: ProcessInfo.processInfo.operatingSystemVersion)
+
+    nonisolated static func supportsSystemAudio(on version: OperatingSystemVersion) -> Bool {
+        version.majorVersion >= 27
+    }
+
+    nonisolated static func validateSystemAudio(_ enabled: Bool, mode: RecordingMode) throws {
+        guard enabled else { return }
+        guard mode == .video else { throw KeyframeRecordingError.systemAudioRequiresVideo }
+        guard supportsSystemAudio else { throw KeyframeRecordingError.systemAudioRequiresNewerSystem }
+    }
+
     func availableDisplays() async throws -> [SCDisplay] {
         do {
             try AutomationAccess.check()
@@ -65,9 +77,10 @@ final class KeyframeRecorder: ObservableObject {
     func start(
         display: SCDisplay, region: RecordingRegion, directory: URL, sampleRate: Double,
         threshold: Double, maxDimension: Int, mode: RecordingMode = .keyframes, name: String? = nil,
-        gifSettings: GIFRecordingSettings = .init()
+        gifSettings: GIFRecordingSettings = .init(), capturesSystemAudio: Bool = false
     ) async throws {
         guard !isStarting, stream == nil else { throw KeyframeRecordingError.alreadyRecording }
+        try Self.validateSystemAudio(capturesSystemAudio, mode: mode)
         if mode == .gif { try gifSettings.validate() }
         let recordingFrameRate = mode == .gif ? Double(gifSettings.frameRate) : sampleRate
         let recordingMaxDimension = mode == .gif ? gifSettings.maximumDimension : maxDimension
@@ -108,7 +121,7 @@ final class KeyframeRecorder: ObservableObject {
             configuration.queueDepth = 2
             configuration.pixelFormat = kCVPixelFormatType_32BGRA
             configuration.showsCursor = mode != .keyframes
-            configuration.capturesAudio = false
+            Self.configureSystemAudio(configuration, enabled: capturesSystemAudio)
             configuration.colorSpaceName = CGColorSpace.sRGB
 
             var isDirectory: ObjCBool = false
@@ -167,7 +180,8 @@ final class KeyframeRecorder: ObservableObject {
                 writer = try VideoRecordingWriter(
                     directory: directory, started: recordingStarted, sampleRate: sampleRate,
                     width: width, height: height, onFrame: onFrame, onFailure: onFailure,
-                    filename: name.map { $0 + ".mp4" } ?? "recording.mp4"
+                    filename: name.map { $0 + ".mp4" } ?? "recording.mp4",
+                    capturesSystemAudio: capturesSystemAudio
                 )
             case .gif:
                 writer = try GIFRecordingWriter(
@@ -178,6 +192,9 @@ final class KeyframeRecorder: ObservableObject {
             }
             let stream = SCStream(filter: filter, configuration: configuration, delegate: writer)
             try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
+            if configuration.capturesAudio {
+                try stream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writer.queue)
+            }
             self.writer = writer
             self.stream = stream
             self.filter = filter
@@ -221,6 +238,14 @@ final class KeyframeRecorder: ObservableObject {
         }
     }
 
+    nonisolated static func configureSystemAudio(_ configuration: SCStreamConfiguration, enabled: Bool) {
+        configuration.capturesAudio = enabled
+        configuration.sampleRate = 48_000
+        configuration.channelCount = 2
+        configuration.excludesCurrentProcessAudio = true
+        if #available(macOS 15, *) { configuration.captureMicrophone = false }
+    }
+
     func setPaused(_ paused: Bool) async throws {
         guard isRecording else { throw KeyframeRecordingError.notRecording }
         guard stoppingTask == nil else { throw KeyframeRecordingError.stopInProgress }
@@ -262,6 +287,9 @@ final class KeyframeRecorder: ObservableObject {
         guard stoppingTask == nil else { throw KeyframeRecordingError.stopInProgress }
         let resumedStream = SCStream(filter: filter, configuration: configuration, delegate: writer)
         try resumedStream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
+        if configuration.capturesAudio {
+            try resumedStream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writer.queue)
+        }
         await writer.prepareStream(resumedStream)
         self.stream = resumedStream
         do {
@@ -606,6 +634,8 @@ enum KeyframeRecordingError: LocalizedError {
     case notRecording
     case invalidSettings
     case invalidVideoSettings
+    case systemAudioRequiresVideo
+    case systemAudioRequiresNewerSystem
     case startInProgress
     case stopInProgress
     case outputIsNotDirectory(URL)
@@ -622,6 +652,8 @@ enum KeyframeRecordingError: LocalizedError {
         case .notRecording: return L("当前没有正在进行的录制。")
         case .invalidSettings: return L("关键帧采样率须大于 0 且不超过 30，视频帧率须为 15、30 或 60；变化阈值须在 0 到 1 之间，最大尺寸须大于 0。")
         case .invalidVideoSettings: return L("H.264 视频最大尺寸须在 2 到 4096 像素之间。")
+        case .systemAudioRequiresVideo: return L("系统声音仅支持完整视频录制。")
+        case .systemAudioRequiresNewerSystem: return L("录制系统声音需要 macOS 27 或更高版本。")
         case .startInProgress: return L("录制仍在启动，请在启动完成后停止。")
         case .stopInProgress: return L("录制正在保存，不能更改暂停状态。")
         case .outputIsNotDirectory(let url): return L("录屏输出路径不是目录：\(url.path)")

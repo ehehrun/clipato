@@ -98,7 +98,7 @@ Use `displays` to obtain a real `displayID`. Fixed capture and `record` rectangl
 are display-local logical points from the top left, unlike grid crop pixels.
 Supplying `rect` requires `displayID`. `screenshot` outputs PNG. `record` requires
 `duration` in seconds; `keyframes` uses 1/2/4 fps and `video` uses 15/30/60 fps.
-Recording output directories must be new or empty. No audio is captured.
+Recording output directories must be new or empty. Audio is off by default. On macOS 27 or later, `--mode video --system-audio` enables system playback audio; MCP uses `mode: "video", capturesSystemAudio: true`. The microphone is never captured, and keyframes remain silent.
 
 `vault_list` returns `images`, matching `paths`, and `total` in insertion order;
 paginate with `offset` and `limit` rather than assuming one page is complete.

@@ -24,6 +24,11 @@ final class SelectionView: NSView {
     var onRenderError: ((Error) -> Void)?
     var onRecordingModeChange: ((RecordingMode) -> Void)?
     private(set) var recordingMode: RecordingMode
+    private(set) var capturesSystemAudio: Bool
+    var effectiveCapturesSystemAudio: Bool {
+        guard case .recording = mode else { return false }
+        return recordingMode == .video && capturesSystemAudio && KeyframeRecorder.supportsSystemAudio
+    }
     private(set) var gifSettings: GIFRecordingSettings
     private(set) var assetTag: AssetTag?
     private(set) var selection = CGRect.zero
@@ -52,14 +57,14 @@ final class SelectionView: NSView {
     private let pointerLabelText = SelectionTextLine(font: CTFontCreateUIFontForLanguage(.system, 11, nil)!)
     private let dimensionsText = SelectionTextLine(font: CTFontCreateUIFontForLanguage(.userFixedPitch, 11, nil)!)
     private let colorSampler = Result { try ScreenPixelColorSampler() }
-    private let toolbar = NSVisualEffectView()
+    private let toolbar = ToolbarTooltipsView()
     private let toolbarStack = NSStackView()
     private let qrCodeStatus = NSVisualEffectView()
     private let qrCodeStatusIcon = NSImageView()
     private let qrCodeStatusMessage = NSTextField(wrappingLabelWithString: "")
     private(set) var qrCodeTask: Task<Void, Never>?
     private var qrCodeSelection: CGRect?
-    private let colorPalette = NSVisualEffectView()
+    private let colorPalette = ToolbarTooltipsView()
     private let mosaicOptions = NSVisualEffectView()
     private let mosaicShapePicker = SelectionSegmentedControl()
     private let mosaicBrushPicker = SelectionPopUpButton(frame: .zero, pullsDown: false)
@@ -107,7 +112,7 @@ final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     init(image: CGImage, frame: CGRect, mode: Mode = .screenshot(allowsDestinationActions: true), initialFullScreen: Bool = false,
-         recordingMode: RecordingMode = .keyframes, gifSettings: GIFRecordingSettings = .init(),
+         recordingMode: RecordingMode = .keyframes, capturesSystemAudio: Bool = false, gifSettings: GIFRecordingSettings = .init(),
          tag: AssetTag? = nil, allowsTagSelection: Bool = true,
          colorFormat: ScreenshotColorFormat? = nil, colorPasteboard: NSPasteboard = .general,
          showsFullScreenCrosshair: Bool = UserDefaults.standard.object(forKey: "screenshotShowsFullScreenCrosshair") == nil
@@ -116,6 +121,7 @@ final class SelectionView: NSView {
         self.image = image
         self.mode = mode
         self.recordingMode = recordingMode
+        self.capturesSystemAudio = capturesSystemAudio
         self.gifSettings = gifSettings
         self.assetTag = tag
         self.allowsTagSelection = allowsTagSelection
@@ -619,6 +625,8 @@ final class SelectionView: NSView {
     }
 
     @objc private func updateLanguage() {
+        toolbar.dismissTooltip()
+        colorPalette.dismissTooltip()
         clearQRCodeStatus()
         tagPicker.updateLanguage()
         let showingColors = !colorPalette.isHidden
@@ -679,6 +687,7 @@ final class SelectionView: NSView {
         }
         func addTagPicker() {
             guard allowsTagSelection else { return }
+            tagPicker.usesToolbarTooltips = true
             tagPicker.identifier = NSUserInterfaceItemIdentifier("selection-tag-picker")
             tagPicker.assetTag = assetTag
             tagPicker.widthAnchor.constraint(equalToConstant: tagPicker.preferredWidth).isActive = true
@@ -745,16 +754,18 @@ final class SelectionView: NSView {
             recordingModePicker.target = self
             recordingModePicker.action = #selector(selectRecordingMode)
             recordingModePicker.toolTip = L("关键帧保存变化画面，可导出视频或 GIF；完整视频连续录制 MP4。")
-                + "\n" + L("录屏不支持录音，主要用于后续按帧截取图片。")
+                + "\n" + L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。")
             recordingModePicker.setAccessibilityLabel(L("录屏模式"))
             recordingModePicker.widthAnchor.constraint(equalToConstant: 68).isActive = true
             recordingModePicker.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            setRecordingMode(recordingMode)
             stack.addArrangedSubview(recordingModePicker)
+            button("system-audio", L("录制系统声音"), "speaker.slash", #selector(toggleSystemAudio))
+            buttons["system-audio"]!.setButtonType(.toggle)
+            setRecordingMode(recordingMode)
             addTagPicker()
             button("cancel", L("取消 Esc"), "xmark", #selector(cancel))
             button("start", L("开始录屏"), "record.circle", #selector(confirm))
-            buttons["start"]!.toolTip = L("开始录屏") + "\n" + L("录屏不支持录音，主要用于后续按帧截取图片。")
+            buttons["start"]!.toolTip = L("开始录屏") + "\n" + L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。")
         case .gifRecording:
             let badge = NSTextField(labelWithString: "GIF")
             badge.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
@@ -873,6 +884,26 @@ final class SelectionView: NSView {
         recordingMode = mode
         recordingModePicker.selectedSegment = Self.videoRecordingModes.firstIndex(of: mode)!
         recordingModePicker.setAccessibilityValue(mode.toolbarTitle)
+        updateSystemAudioControl()
+    }
+
+    private func updateSystemAudioControl() {
+        guard case .recording = mode else { return }
+        let button = buttons["system-audio"]!
+        button.isEnabled = recordingMode == .video && KeyframeRecorder.supportsSystemAudio
+        button.state = effectiveCapturesSystemAudio ? .on : .off
+        button.image = NSImage(systemSymbolName: effectiveCapturesSystemAudio ? "speaker.wave.2.fill" : "speaker.slash",
+                               accessibilityDescription: L("录制系统声音"))!
+        button.contentTintColor = effectiveCapturesSystemAudio ? .systemBlue : .labelColor
+        button.toolTip = KeyframeRecorder.supportsSystemAudio
+            ? L("录制系统声音") + "\n" + L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。")
+            : L("录制系统声音需要 macOS 27 或更高版本。")
+    }
+
+    @objc private func toggleSystemAudio(_ sender: NSButton) {
+        capturesSystemAudio = sender.state == .on
+        updateSystemAudioControl()
+        window?.makeFirstResponder(self)
     }
 
     @objc private func selectRecordingMode(_ sender: NSSegmentedControl) {
@@ -949,6 +980,7 @@ final class SelectionView: NSView {
                 let selected = id == (tool?.rawValue ?? "move")
                 button.contentTintColor = selected ? .systemBlue : .labelColor
             }
+            updateSystemAudioControl()
             buttons["color"]?.contentTintColor = color
             buttons["color"]?.isEnabled = tool != .mosaic
             buttons["undo"]?.isEnabled = !history.isEmpty || textEditor != nil
@@ -1384,15 +1416,31 @@ private final class SelectionMagnifierView: NSView {
     override func draw(_ dirtyRect: NSRect) { selectionView?.drawMagnifier(in: bounds) }
 }
 
-private final class SelectionButton: NSButton {
+private final class SelectionButton: ToolbarHelpButton {
     override var alignmentRectInsets: NSEdgeInsets { .init(top: 0, left: 0, bottom: 0, right: 0) }
     override var acceptsFirstResponder: Bool { false }
 }
 
 private final class SelectionPopUpButton: NSPopUpButton {
     override var alignmentRectInsets: NSEdgeInsets { .init(top: 0, left: 0, bottom: 0, right: 0) }
+    override var toolTip: String? {
+        get { accessibilityHelp() }
+        set { setAccessibilityHelp(newValue) }
+    }
 }
 
 private final class SelectionSegmentedControl: NSSegmentedControl {
     override var alignmentRectInsets: NSEdgeInsets { .init(top: 0, left: 0, bottom: 0, right: 0) }
+    override var toolTip: String? {
+        get { accessibilityHelp() }
+        set { setAccessibilityHelp(newValue) }
+    }
+    override func setToolTip(_ toolTip: String?, forSegment segment: Int) {
+        super.setToolTip(toolTip, forSegment: segment)
+        removeAllToolTips()
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        removeAllToolTips()
+    }
 }

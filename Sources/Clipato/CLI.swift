@@ -393,7 +393,7 @@ enum ClipatoCLI {
                 try AutomationAccess.check()
                 stdout(output.path)
             case "record":
-                let options = try parse(arguments, values: ["mode", "output", "display", "rect", "duration", "fps", "threshold", "max-dimension", "library", "tag"], flags: ["region"], leadingLibrary: libraryPath)
+                let options = try parse(arguments, values: ["mode", "output", "display", "rect", "duration", "fps", "threshold", "max-dimension", "library", "tag"], flags: ["region", "system-audio"], leadingLibrary: libraryPath)
                 if options.help { try showHelp(command); return 0 }
                 try requireNoPaths(options)
                 let output = try outputURL(options, png: false)
@@ -405,7 +405,8 @@ enum ClipatoCLI {
                 let fps = options.values["fps"] == nil ? nil : try integer("fps", options: options, default: mode.defaultFrameRate, range: 1...60)
                 let threshold = options.values["threshold"] == nil ? nil : try decimal("threshold", options: options, default: 0.025, range: 0...1)
                 let maxDimension = try integer("max-dimension", options: options, default: 1_920, range: 1...16_384)
-                _ = try recordingFrameRate(mode: mode, fps: fps, threshold: threshold, maxDimension: maxDimension)
+                let capturesSystemAudio = options.flags.contains("system-audio")
+                _ = try recordingFrameRate(mode: mode, fps: fps, threshold: threshold, maxDimension: maxDimension, capturesSystemAudio: capturesSystemAudio)
                 let duration: Double?
                 if let text = options.values["duration"] {
                     guard let value = Double(text), value.isFinite, value > 0,
@@ -421,7 +422,7 @@ enum ClipatoCLI {
                 try checkRecordingOutput(output)
                 if let explicitRegion { try validateRecordingRegion(explicitRegion) }
                 ClipatoApp.startCommandEventLoop()
-                let saved = try await record(output: output, region: explicitRegion, displayID: explicitDisplay, duration: duration, fps: fps, threshold: threshold, maxDimension: maxDimension, mode: mode, tag: tag)
+                let saved = try await record(output: output, region: explicitRegion, displayID: explicitDisplay, duration: duration, fps: fps, threshold: threshold, maxDimension: maxDimension, mode: mode, tag: tag, capturesSystemAudio: capturesSystemAudio)
                 try AutomationAccess.check()
                 if saved {
                     stdout(output.path)
@@ -815,7 +816,9 @@ enum ClipatoCLI {
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    static func recordingFrameRate(mode: RecordingMode, fps: Int?, threshold: Double?, maxDimension: Int) throws -> Int {
+    static func recordingFrameRate(mode: RecordingMode, fps: Int?, threshold: Double?, maxDimension: Int, capturesSystemAudio: Bool = false) throws -> Int {
+        do { try KeyframeRecorder.validateSystemAudio(capturesSystemAudio, mode: mode) }
+        catch { throw CLIError.arguments(error.localizedDescription) }
         let frameRate = fps ?? mode.defaultFrameRate
         guard mode.frameRates.contains(frameRate) else {
             throw CLIError.arguments("\(mode.title)的 --fps 必须为 \(mode.frameRates.map(String.init).joined(separator: "、"))。")
@@ -829,7 +832,7 @@ enum ClipatoCLI {
         return frameRate
     }
 
-    private static func record(output: URL, region: RecordingRegion?, displayID: CGDirectDisplayID?, duration: Double?, fps: Int?, threshold: Double?, maxDimension: Int, mode: RecordingMode, tag: AssetTag?) async throws -> Bool {
+    private static func record(output: URL, region: RecordingRegion?, displayID: CGDirectDisplayID?, duration: Double?, fps: Int?, threshold: Double?, maxDimension: Int, mode: RecordingMode, tag: AssetTag?, capturesSystemAudio: Bool) async throws -> Bool {
         let recorder = KeyframeRecorder()
         let screenshots = ScreenshotController()
         let overlay = RecordingRegionOverlay()
@@ -908,16 +911,20 @@ enum ClipatoCLI {
             try AutomationAccess.check()
             let recordingRegion: RecordingRegion
             let recordingMode: RecordingMode
+            let recordsSystemAudio: Bool
             if let region {
                 recordingRegion = region
                 recordingMode = mode
+                recordsSystemAudio = capturesSystemAudio
             } else {
                 stderr("请拖动框选录制区域，Esc 或 Ctrl+C 取消。")
                 do {
-                    guard let selected = try await screenshots.selectRecordingRegion(displayID: displayID, mode: mode, tag: recordingTag), !stopRequested else { return false }
+                    guard let selected = try await screenshots.selectRecordingRegion(displayID: displayID, mode: mode, tag: recordingTag,
+                                                                                    capturesSystemAudio: capturesSystemAudio), !stopRequested else { return false }
                     recordingRegion = selected.region
                     recordingMode = selected.mode
                     recordingTag = selected.tag
+                    recordsSystemAudio = selected.capturesSystemAudio
                 } catch {
                     if stopRequested { return false }
                     throw error
@@ -925,7 +932,7 @@ enum ClipatoCLI {
             }
             try AutomationAccess.check()
             guard !stopRequested else { return false }
-            let frameRate = try recordingFrameRate(mode: recordingMode, fps: fps, threshold: threshold, maxDimension: maxDimension)
+            let frameRate = try recordingFrameRate(mode: recordingMode, fps: fps, threshold: threshold, maxDimension: maxDimension, capturesSystemAudio: recordsSystemAudio)
             let displays: [SCDisplay]
             do { displays = try await recorder.availableDisplays() }
             catch {
@@ -938,7 +945,7 @@ enum ClipatoCLI {
                 throw CLIError.operation("屏幕 \(recordingRegion.displayID) 不可用，请运行 displays 查看屏幕列表。")
             }
             recorder.onFailure = { error in failure = error; requestStop() }
-            try await recorder.start(display: display, region: recordingRegion, directory: output, sampleRate: Double(frameRate), threshold: threshold ?? 0.025, maxDimension: maxDimension, mode: recordingMode)
+            try await recorder.start(display: display, region: recordingRegion, directory: output, sampleRate: Double(frameRate), threshold: threshold ?? 0.025, maxDimension: maxDimension, mode: recordingMode, capturesSystemAudio: recordsSystemAudio)
             do { try overlay.show(recordingRegion, mode: recordingMode, tag: recordingTag) }
             catch {
                 let overlayError = error
@@ -1008,7 +1015,7 @@ enum ClipatoCLI {
         case "permissions": stdout("用法：clipato permissions\n只读取当前进程的屏幕捕获权限预检与应用路径，不请求权限、不读取画面。GUI 与 CLI 的启动进程可能影响权限归属。\(common)")
         case "version": stdout("用法：clipato version 或 clipato --version\n输出当前版本号与构建号。")
         case "screenshot": stdout("用法：clipato screenshot --output FILE.png [--region] [--display ID] [--rect x,y,width,height] [--vault] [--tag COLOR] [--overwrite]\n--tag 需配合 --vault；交互选区可在工具条选择标签。默认截取鼠标所在屏幕；--region 交互框选，Esc 取消；--display 指定屏幕；配合 --rect 可无交互截取固定区域，坐标为屏幕左上角起算的逻辑 point，重复执行可连续截同一区域。\(common)")
-        case "record": stdout("用法：clipato record --output DIRECTORY [--mode video|keyframes] [--region] [--display ID] [--rect x,y,width,height] [--duration SECONDS] [--fps N] [--threshold 0.025] [--max-dimension 1920] [--tag COLOR]\n--tag: red/orange/yellow/green/blue/purple/gray/none；浮动条可修改。默认 keyframes 模式：1/2/4 fps（默认2），输出 PNG / manifest.json / player.html。video 模式：15/30/60 fps（默认30），输出 recording.mp4（H.264，无音频），最长边最多4096，像素宽高向下对齐偶数；--threshold 仅适用于 keyframes。\n默认交互框选，可在工具条切换关键帧视频 / 完整视频；未指定 --fps 时随所选模式使用默认帧率，显式参数不被覆盖且须符合最终模式。--display 限定选区屏幕。--rect 指定屏幕本地左上角起算的逻辑 point 坐标，必须配合 --display，不能与 --region 同用。录制期间绿框标明范围。选区时 Esc / SIGINT / SIGTERM 取消且不写文件；录制开始后 SIGINT / SIGTERM 停止并完整保存；SIGUSR1 暂停，SIGUSR2 继续，暂停时间不计入 --duration。浮动条也可暂停 / 继续 / 停止。输出目录必须不存在或为空。\(common)")
+        case "record": stdout("用法：clipato record --output DIRECTORY [--mode video|keyframes] [--system-audio] [--region] [--display ID] [--rect x,y,width,height] [--duration SECONDS] [--fps N] [--threshold 0.025] [--max-dimension 1920] [--tag COLOR]\n--tag: red/orange/yellow/green/blue/purple/gray/none；浮动条可修改。默认 keyframes 模式：1/2/4 fps（默认2），输出 PNG / manifest.json / player.html。video 模式：15/30/60 fps（默认30），输出 recording.mp4（H.264，默认无声）；macOS 27 及以上可用 --system-audio 录制系统声音（AAC），不采集麦克风；该参数仅适用于 video。最长边最多4096，像素宽高向下对齐偶数；--threshold 仅适用于 keyframes。\n默认交互框选，可在工具条切换关键帧视频 / 完整视频；未指定 --fps 时随所选模式使用默认帧率，显式参数不被覆盖且须符合最终模式。--display 限定选区屏幕。--rect 指定屏幕本地左上角起算的逻辑 point 坐标，必须配合 --display，不能与 --region 同用。录制期间绿框标明范围。选区时 Esc / SIGINT / SIGTERM 取消且不写文件；录制开始后 SIGINT / SIGTERM 停止并完整保存；SIGUSR1 暂停，SIGUSR2 继续，暂停时间不计入 --duration。浮动条也可暂停 / 继续 / 停止。输出目录必须不存在或为空。\(common)")
         case "stitch": stdout("用法：clipato stitch --output FILE.png [--max-overlap 10] [--min-overlap 1] [--overlaps N,N,...] [--offsets X,X,...] [--vault] [--tag COLOR] [--overwrite] IMAGE...\n支持单张图片直接输出；多张图片按输入顺序排列，并根据共同内容自动计算横向、纵向位移，支持不同裁剪尺寸与交叠，默认在0至10像素重叠内尝试拼接，以共同内容确认位置；0表示直接顺接。--max-overlap 指定容错上限，设为0直接顺接；--min-overlap 保留正重叠搜索下限。重复或范围内无可靠匹配时保留原图无重叠拼接，并在标准错误输出中提示。--overlaps 手动指定每条接缝重叠像素，负数留间隙，正数允许完整覆盖；--offsets 指定相邻图横向偏移（正数向右），可将图片分离。数量均为图片数减一，只受最终画布资源上限约束。保留原始像素；无需屏幕权限。\(common)")
         case "export": stdout("用法：clipato export SESSION_DIRECTORY --output FILE.mp4|FILE.gif [--max-dimension N] [--overwrite]\n      clipato export SESSION_DIRECTORY --vault\n--vault 按时间顺序将原始 PNG 导出到保管箱，继承录制颜色标签，保留原录制。\n读取目录内的 manifest.json 与 PNG 关键帧，按真实停留时间导出，无需屏幕权限。MP4 使用 H.264、无音频，最长边默认1920，像素宽高向下对齐偶数；GIF 无限循环、最长边默认1280，时间精度为0.01秒。最长边最多4096，不放大原图。\n保留原始录制；Ctrl+C / SIGTERM 取消导出并清理临时文件，返回130。\(common)")
         case "export-images": stdout("用法：clipato export-images IMAGE... --output PATH [--format png|jpeg|pdf|mp4|gif] [--quality 100] [--zip] [--fps 1] [--max-dimension N] [--overwrite]\n默认 PNG，输出路径为目录；JPEG 也逐图输出到目录，PDF 为单个多页文件。--zip 打包所选图片格式，输出 .zip。质量 1–100%，PNG 无损固定100%。\nMP4 / GIF 按输入顺序每张一帧，--fps 1–30（默认1），尺寸不同时等比居中补白；--max-dimension 最多4096，默认 MP4 1920 / GIF 1280。视频不接受 --zip / --quality，图片不接受 --fps / --max-dimension。\n原图保留；Ctrl+C / SIGTERM 取消并清理临时文件，返回130。\(common)")

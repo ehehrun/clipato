@@ -15,7 +15,7 @@ struct ScreenshotResult {
 final class ScreenshotController: ObservableObject {
     @Published private(set) var pinnedMousePassthrough = false
     @Published private(set) var hasPinnedImages = false
-    private typealias Selection = (screen: NSScreen, image: CGImage, pixelRect: CGRect, annotations: [ImageAnnotation], action: ScreenshotAction, recordingMode: RecordingMode, gifSettings: GIFRecordingSettings, tag: AssetTag?)
+    private typealias Selection = (screen: NSScreen, image: CGImage, pixelRect: CGRect, annotations: [ImageAnnotation], action: ScreenshotAction, recordingMode: RecordingMode, gifSettings: GIFRecordingSettings, capturesSystemAudio: Bool, tag: AssetTag?)
     private var isCapturing = false
     private var selectionRequestID: UUID?
     private var selectionCancelled = false
@@ -40,9 +40,10 @@ final class ScreenshotController: ObservableObject {
     }
 
     func selectRecordingRegion(displayID: CGDirectDisplayID? = nil, mode: RecordingMode = .keyframes,
-                               tag: AssetTag? = nil) async throws -> (region: RecordingRegion, mode: RecordingMode, tag: AssetTag?)? {
-        guard let selection = try await selectRegion(displayID: displayID, mode: .recording, recordingMode: mode, tag: tag) else { return nil }
-        return (region(for: selection), selection.recordingMode, selection.tag)
+                               tag: AssetTag? = nil, capturesSystemAudio: Bool = false) async throws -> (region: RecordingRegion, mode: RecordingMode, tag: AssetTag?, capturesSystemAudio: Bool)? {
+        guard let selection = try await selectRegion(displayID: displayID, mode: .recording, recordingMode: mode,
+                                                     capturesSystemAudio: capturesSystemAudio, tag: tag) else { return nil }
+        return (region(for: selection), selection.recordingMode, selection.tag, selection.capturesSystemAudio)
     }
 
     func selectFixedRegion(tag: AssetTag? = nil) async throws -> (region: RecordingRegion, tag: AssetTag?)? {
@@ -71,7 +72,7 @@ final class ScreenshotController: ObservableObject {
     }
 
     private func selectRegion(displayID: CGDirectDisplayID?, mode: SelectionView.Mode, initialFullScreen: Bool = false,
-                              recordingMode: RecordingMode = .keyframes, gifSettings: GIFRecordingSettings = .init(), tag: AssetTag? = nil,
+                              recordingMode: RecordingMode = .keyframes, gifSettings: GIFRecordingSettings = .init(), capturesSystemAudio: Bool = false, tag: AssetTag? = nil,
                               allowsTagSelection: Bool = true) async throws -> Selection? {
         guard !isCapturing else { throw CaptureError.alreadyCapturing }
         guard !Task.isCancelled else { return nil }
@@ -139,7 +140,8 @@ final class ScreenshotController: ObservableObject {
                     window.isReleasedWhenClosed = false
                     window.acceptsMouseMovedEvents = true
                     let view = SelectionView(image: image, frame: CGRect(origin: .zero, size: screen.frame.size), mode: mode,
-                                             initialFullScreen: initialFullScreen, recordingMode: recordingMode, gifSettings: gifSettings,
+                                             initialFullScreen: initialFullScreen, recordingMode: recordingMode,
+                                             capturesSystemAudio: capturesSystemAudio, gifSettings: gifSettings,
                                              tag: tag, allowsTagSelection: allowsTagSelection, windowTargets: windowTargets)
                     view.onRenderError = { [weak self] error in
                         guard let self, self.selectionRequestID == requestID else { return }
@@ -150,7 +152,7 @@ final class ScreenshotController: ObservableObject {
                         guard let view else { return }
                         self?.finishSelection(rect.map { (screen: screen, image: image, pixelRect: $0, annotations: view.annotations,
                                                          action: action, recordingMode: view.recordingMode,
-                                                         gifSettings: view.gifSettings, tag: view.assetTag) })
+                                                         gifSettings: view.gifSettings, capturesSystemAudio: view.effectiveCapturesSystemAudio, tag: view.assetTag) })
                     }
                     window.contentView = view
                     selectionWindows = [window]

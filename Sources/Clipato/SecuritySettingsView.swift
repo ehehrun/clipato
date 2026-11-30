@@ -30,7 +30,7 @@ struct SecuritySettingsView: View {
                             .fixedSize()
                             .accessibilityIdentifier("open-screen-capture-settings")
                     }
-                    Text(L("截图与录屏共用此权限。Clipato 仅采集画面，不采集系统音频或麦克风。"))
+                    Text(L("截图与录屏共用此权限。macOS 27 及以上的完整视频可选录制系统声音，不采集麦克风。"))
                         .consoleFont(11).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     GuideAnimationRow(animation: .screenCapturePermission, active: $activeAnimation,

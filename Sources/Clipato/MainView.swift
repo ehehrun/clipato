@@ -284,7 +284,7 @@ struct MainView: View {
                 .buttonStyle(AccentButtonStyle())
                 .disabled(model.recordingBusy || model.library == nil || model.fixedCaptureRegion != nil || (!isRecording && model.capturing))
                 .fixedSize()
-                .help(L("录屏不支持录音，主要用于后续按帧截取图片。"))
+                .help(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"))
             }
         }
         .buttonStyle(.plain).consoleFont(12)
