@@ -78,22 +78,28 @@ struct VaultView: View {
                                           edit: { model.edit(item) },
                                           preview: { previewImage(item.id) })
                                 .contextMenu {
-                                    Button(L("预览")) { previewImage(item.id) }
-                                    Button(L("编辑标注")) { model.edit(item) }
-                                    Button(L("宫格切图…")) { model.prepareImageExport([item], mode: .files, tool: .grid) }
-                                        .disabled(model.isExporting)
-                                    Button(L("浮窗贴图")) { model.pin(item) }
-                                    Button(L("复制图片")) { model.copy(item) }
+                                    let multiple = model.selected.count > 1
+                                    let contextItems = multiple ? items.filter { model.selected.contains($0.id) } : [item]
+                                    if !multiple {
+                                        Button(L("预览")) { previewImage(item.id) }
+                                        Button(L("编辑标注")) { model.edit(item) }
+                                        Button(L("宫格切图…")) { model.prepareImageExport([item], mode: .files, tool: .grid) }
+                                            .disabled(model.isExporting)
+                                        Button(L("浮窗贴图")) { model.pin(item) }
+                                        Button(L("复制图片")) { model.copy(item) }
+                                    }
                                     Menu(L("加入收藏夹")) {
-                                        AddToCollectionMenu(library: library, assets: [.image(item.id)]) { model.errorMessage = $0.localizedDescription }
+                                        AddToCollectionMenu(library: library, assets: Set(contextItems.map { .image($0.id) })) { model.errorMessage = $0.localizedDescription }
                                     }
                                     Menu(L("颜色标签")) {
-                                        AssetTagActions(selected: [item.tag]) { setTag($0, for: [item]) }
+                                        AssetTagActions(selected: Set(contextItems.map(\.tag))) { setTag($0, for: contextItems) }
                                     }
-                                    Button(L("在 Finder 中显示")) { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
-                                    Button(L("重命名")) {
-                                        model.renameText = (item.filename as NSString).deletingPathExtension
-                                        model.renameItem = item
+                                    Button(L("在 Finder 中显示")) { NSWorkspace.shared.activateFileViewerSelecting(contextItems.map(library.imageURL)) }
+                                    if !multiple {
+                                        Button(L("重命名")) {
+                                            model.renameText = (item.filename as NSString).deletingPathExtension
+                                            model.renameItem = item
+                                        }
                                     }
                                 }
                                 .onDrag {

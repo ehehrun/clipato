@@ -7,8 +7,7 @@ struct RecordingView: View {
     @ObservedObject var library: LibraryStore
     let recorder: KeyframeRecorder
     @State private var isRecording = false
-    @State private var deleting: SavedSession?
-    @State private var deletingVideo: URL?
+    @State private var deleting: [CollectionAsset] = []
     @AppStorage("recordingCollectionFilter") private var collectionFilter = CollectionFilter.all
     @AppStorage("recordingDisplayMode") private var displayMode = VaultDisplayMode.imagesOnly
     @State private var query = ""
@@ -163,20 +162,25 @@ struct RecordingView: View {
                 exportStatus.padding(.horizontal, 24).padding(.top, 16)
             }
         }
-        .confirmationDialog(L("将这段视频移入系统废纸篓？"), isPresented: Binding(get: { deletingVideo != nil }, set: { if !$0 { deletingVideo = nil } })) {
+        .confirmationDialog(L("将选中的 \(deleting.count) 项移入系统废纸篓？"),
+                            isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
+                            titleVisibility: .visible) {
             Button(L("移入废纸篓"), role: .destructive) {
-                guard let url = deletingVideo else { return }
-                do { try library.deleteVideo(url) }
+                let assets = deleting
+                deleting = []
+                do {
+                    try Self.trashRecordings(assets, library: library, exportingSessionID: model.exportingSessionID)
+                    model.notice = L("已移入废纸篓 \(assets.count) 项")
+                }
                 catch { model.errorMessage = error.localizedDescription }
-                deletingVideo = nil
             }
-        }
-        .confirmationDialog(L("将这段录制移入系统废纸篓？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(L("移入废纸篓"), role: .destructive) {
-                guard let session = deleting, model.exportingSessionID != session.id else { return }
-                do { try library.deleteSession(session) }
-                catch { model.errorMessage = error.localizedDescription }
-                deleting = nil
+            .disabled(model.exportingSessionID.map { deleting.contains(.session($0)) } == true)
+        } message: {
+            let count = library.collectionMembers.values.filter { !$0.isDisjoint(with: deleting) }.count
+            if count > 0 {
+                Text(L("所选内容涉及 \(count) 个收藏夹，移入废纸篓后将从这些收藏夹中一并移除。"))
+            } else {
+                Text(L("原文件将移入系统废纸篓。"))
             }
         }
     }
@@ -279,6 +283,7 @@ struct RecordingView: View {
         }
         let renameAssets = selectedURLs.filter { sessions[$0] == nil }.map(CollectionAsset.video)
         let singleURL = selectedURLs.count == 1 ? selectedURLs.first : nil
+        let includesExportingSession = model.exportingSessionID.map { selection.contains(.session($0)) } == true
         return HStack(spacing: 10) {
             Text(L("已选 \(selection.count)")).consoleFont(11).foregroundStyle(Palette.muted).fixedSize()
                 .accessibilityIdentifier("recording-selection-count")
@@ -311,24 +316,26 @@ struct RecordingView: View {
                 }.buttonStyle(QuietButtonStyle()).disabled(model.isExporting).fixedSize()
                     .help(L("批量命名")).accessibilityLabel(L("批量命名"))
             }
+            if let url = singleURL, let session = sessions[url] {
+                Menu { sessionExportActions(session) } label: {
+                    Label(L("导出"), systemImage: "square.and.arrow.up")
+                        .consoleFont(12, weight: .medium).menuLabel()
+                }.menuStyle(.borderlessButton).fixedSize().disabled(model.isExporting)
+            }
+            Button { NSWorkspace.shared.activateFileViewerSelecting(selectedURLs) } label: { Image(systemName: "folder") }
+                .buttonStyle(QuietButtonStyle()).disabled(selection.isEmpty)
+                .help(L("在 Finder 中显示")).accessibilityLabel(L("在 Finder 中显示"))
+            Button {
+                deleting = selectedURLs.map { url in sessions[url].map { .session($0.id) } ?? .video(url) }
+            } label: {
+                if compact { Image(systemName: "trash") }
+                else { Label(L("移入废纸篓"), systemImage: "trash") }
+            }.buttonStyle(QuietButtonStyle()).fixedSize()
+                .help(L("移入废纸篓")).accessibilityLabel(L("移入废纸篓"))
+                .accessibilityIdentifier("recording-trash-selection")
+                .disabled(selection.isEmpty || includesExportingSession)
             if let url = singleURL {
-                let session = sessions[url]
-                if let session {
-                    Menu { sessionExportActions(session) } label: {
-                        Label(L("导出"), systemImage: "square.and.arrow.up")
-                            .consoleFont(12, weight: .medium).menuLabel()
-                    }.menuStyle(.borderlessButton).fixedSize().disabled(model.isExporting)
-                }
-                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
-                    .buttonStyle(QuietButtonStyle()).help(L("在 Finder 中显示"))
-                    .accessibilityLabel(L("在 Finder 中显示"))
-                Button { requestDeletion(url, session: session) } label: {
-                    if compact { Image(systemName: "trash") }
-                    else { Label(L("移入废纸篓"), systemImage: "trash") }
-                }.buttonStyle(QuietButtonStyle()).fixedSize()
-                    .help(L("移入废纸篓")).accessibilityLabel(L("移入废纸篓"))
-                    .disabled(session.map { model.exportingSessionID == $0.id } == true)
-                Button { open(url, session: session) } label: { Label(L("播放"), systemImage: "play.fill") }
+                Button { open(url, session: sessions[url]) } label: { Label(L("播放"), systemImage: "play.fill") }
                     .buttonStyle(AccentButtonStyle()).fixedSize()
             }
         }
@@ -336,22 +343,30 @@ struct RecordingView: View {
 
     @ViewBuilder private func contextMenu(_ url: URL, session: SavedSession?) -> some View {
         let asset: CollectionAsset = session.map { .session($0.id) } ?? .video(url)
-        Button(L("播放")) { open(url, session: session) }
-        if let session {
-            Menu(L("导出")) { sessionExportActions(session) }.disabled(model.isExporting)
+        let selection = selectedAssets
+        let targets: Set<CollectionAsset> = selection.count > 1 ? selection : [asset]
+        let sessions = sessionsByURL
+        let urls = visibleURLs.filter { targets.contains(sessions[$0].map { .session($0.id) } ?? .video($0)) }
+        if selection.count <= 1 {
+            Button(L("播放")) { open(url, session: session) }
+            if let session {
+                Menu(L("导出")) { sessionExportActions(session) }.disabled(model.isExporting)
+            }
         }
         Menu(L("颜色标签")) {
-            AssetTagActions(selected: [tag(for: url, session: session)]) {
-                setTag($0, directories: [session == nil ? url.deletingLastPathComponent() : url])
+            AssetTagActions(selected: Set(urls.map { tag(for: $0, session: sessions[$0]) })) { value in
+                setTag(value, directories: urls.map { sessions[$0] == nil ? $0.deletingLastPathComponent() : $0 })
             }
         }
         Menu(L("加入收藏夹")) {
-            AddToCollectionMenu(library: library, assets: [asset]) { model.errorMessage = $0.localizedDescription }
+            AddToCollectionMenu(library: library, assets: targets) { model.errorMessage = $0.localizedDescription }
         }
-        Button(L("在 Finder 中显示")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        Divider()
-        Button(L("移入废纸篓"), role: .destructive) { requestDeletion(url, session: session) }
-            .disabled(session.map { model.exportingSessionID == $0.id } == true)
+        Button(L("在 Finder 中显示")) { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+        if selection.count <= 1 {
+            Divider()
+            Button(L("移入废纸篓"), role: .destructive) { requestDeletion(url, session: session) }
+                .disabled(session.map { model.exportingSessionID == $0.id } == true)
+        }
     }
 
     @ViewBuilder private func sessionExportActions(_ session: SavedSession) -> some View {
@@ -399,8 +414,30 @@ struct RecordingView: View {
     }
 
     private func requestDeletion(_ url: URL, session: SavedSession?) {
-        if let session { deleting = session }
-        else { deletingVideo = url }
+        deleting = [session.map { .session($0.id) } ?? .video(url)]
+    }
+
+    static func trashRecordings(_ assets: [CollectionAsset], library: LibraryStore, exportingSessionID: UUID?) throws {
+        if let exportingSessionID, assets.contains(.session(exportingSessionID)) {
+            throw NSError(domain: "Clipato.Recording", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                L("所选录制正在导出，请完成或取消导出后再移入废纸篓。")])
+        }
+        let sessions = Dictionary(uniqueKeysWithValues: library.sessions.map { ($0.id, $0) })
+        let videos = Set(library.videos)
+        for asset in assets {
+            switch asset {
+            case .session(let id): guard sessions[id] != nil else { throw CollectionError.missingAsset }
+            case .video(let url): guard videos.contains(url) else { throw CollectionError.missingAsset }
+            case .image: throw CollectionError.missingAsset
+            }
+        }
+        for asset in assets {
+            switch asset {
+            case .session(let id): try library.deleteSession(sessions[id]!)
+            case .video(let url): try library.deleteVideo(url)
+            case .image: throw CollectionError.missingAsset
+            }
+        }
     }
 
     private func setTag(_ tag: AssetTag?, directories: [URL]) {

@@ -1346,3 +1346,5 @@
 "AAC 编码器无法继续写入系统声音。" = "The AAC encoder could not continue writing system audio.";
 "系统声音编码器未能及时处理音频，录制未完成。" = "The system audio encoder could not process audio in time. The recording was not completed.";
 "无法处理系统声音数据（CoreMedia %d）。" = "Could not process system audio data (CoreMedia %d).";
+"查看" = "View";
+"所选录制正在导出，请完成或取消导出后再移入废纸篓。" = "The selected recording is being exported. Finish or cancel the export before moving it to Trash.";

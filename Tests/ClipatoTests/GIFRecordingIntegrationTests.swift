@@ -16,9 +16,11 @@ final class GIFRecordingIntegrationTests: XCTestCase {
         let bytes = try Data(contentsOf: input)
         model.recordingRegion = RecordingRegion(displayID: 42, rect: CGRect(x: 10, y: 20, width: 8, height: 6))
         var completions: [(String, CGDirectDisplayID?)] = []
+        var completionFiles: [URL?] = []
         var directoryExistedWhenPublished: [Bool] = []
         let subscription = model.recordingCompletion.sink {
             completions.append(($0.message, $0.displayID))
+            completionFiles.append($0.fileURL)
             directoryExistedWhenPublished.append(FileManager.default.fileExists(atPath: directory.path))
         }
         defer { subscription.cancel() }
@@ -37,6 +39,8 @@ final class GIFRecordingIntegrationTests: XCTestCase {
         XCTAssertEqual(completions.count, 1)
         XCTAssertEqual(completions.first?.0, model.notice)
         XCTAssertEqual(completions.first?.1, 42)
+        XCTAssertEqual(completionFiles, [output])
+        XCTAssertEqual(model.noticeFileURL, output)
         XCTAssertEqual(directoryExistedWhenPublished, [false])
         XCTAssertNil(model.gifRecordingDirectory)
         XCTAssertEqual(try CaptureFileNaming.nextIndex(for: .recording, defaults: defaults), 2)
@@ -96,9 +100,11 @@ final class GIFRecordingIntegrationTests: XCTestCase {
         let bytes = try Data(contentsOf: input)
         pasteboard.setString("file:///prior.gif", forType: .fileURL)
         var completions: [String] = []
+        var completionFiles: [URL?] = []
         var directoryExistedWhenPublished: [Bool] = []
         let subscription = model.recordingCompletion.sink {
             completions.append($0.message)
+            completionFiles.append($0.fileURL)
             directoryExistedWhenPublished.append(FileManager.default.fileExists(atPath: directory.path))
         }
         defer { subscription.cancel() }
@@ -117,6 +123,8 @@ final class GIFRecordingIntegrationTests: XCTestCase {
         XCTAssertNil(pasteboard.string(forType: .fileURL))
         XCTAssertEqual(model.notice, L("GIF 已复制到剪贴板，未保存到保管箱"))
         XCTAssertEqual(completions, [L("GIF 已复制到剪贴板，未保存到保管箱")])
+        XCTAssertEqual(completionFiles, [nil])
+        XCTAssertNil(model.noticeFileURL)
         XCTAssertEqual(directoryExistedWhenPublished, [false])
         XCTAssertNil(model.gifRecordingDirectory)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
@@ -234,6 +242,26 @@ final class GIFRecordingIntegrationTests: XCTestCase {
         XCTAssertEqual(completions, 0)
         XCTAssertTrue(library.images.isEmpty)
         XCTAssertEqual(try CaptureFileNaming.nextIndex(for: .recording, defaults: defaults), 1)
+    }
+
+    func testAReplacementNoticeAndDismissalClearThePreviousSavedFileAction() throws {
+        let (model, _, pasteboard) = try makeModel()
+        let first = try model.prepareGIFRecording().appendingPathComponent("recording.gif")
+        try writeGIF(to: first)
+        try model.finishGIFRecording(at: first, pasteboard: pasteboard)
+        XCTAssertNotNil(model.noticeFileURL)
+
+        model.notice = L("已继续录屏")
+
+        XCTAssertNil(model.noticeFileURL)
+        let second = try model.prepareGIFRecording().appendingPathComponent("recording.gif")
+        try writeGIF(to: second)
+        try model.finishGIFRecording(at: second, pasteboard: pasteboard)
+        XCTAssertNotNil(model.noticeFileURL)
+
+        model.notice = nil
+
+        XCTAssertNil(model.noticeFileURL)
     }
 
     private var gifType: NSPasteboard.PasteboardType { NSPasteboard.PasteboardType(UTType.gif.identifier) }

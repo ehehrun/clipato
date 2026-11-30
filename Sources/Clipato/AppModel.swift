@@ -171,9 +171,11 @@ final class AppModel: ObservableObject {
     }
     @Published var errorMessage: String?
     @Published private(set) var screenCapturePermissionError: String?
-    let recordingCompletion = PassthroughSubject<(message: String, displayID: CGDirectDisplayID?), Never>()
+    let recordingCompletion = PassthroughSubject<(message: String, displayID: CGDirectDisplayID?, fileURL: URL?), Never>()
+    @Published private(set) var noticeFileURL: URL?
     @Published var notice: String? {
         didSet {
+            noticeFileURL = nil
             noticeDismissal?.invalidate()
             noticeDismissal = nil
             guard notice != nil else { return }
@@ -349,8 +351,12 @@ final class AppModel: ObservableObject {
                 case .copy:
                     copyImage(image)
                     notice = item == nil ? L("截图已复制到剪贴板") : L("截图已保存，并复制到剪贴板")
+                    if let item, let library { noticeFileURL = library.imageURL(item) }
                 case .save:
-                    if item != nil { notice = L("截图已保存到保管箱") }
+                    if let item, let library {
+                        notice = L("截图已保存到保管箱")
+                        noticeFileURL = library.imageURL(item)
+                    }
                     let filename = try item?.filename ?? CaptureFileNaming.nextFilename(for: .screenshot, extension: "png", defaults: defaults)
                     export(image, filename: filename)
                 case .pin:
@@ -359,6 +365,7 @@ final class AppModel: ObservableObject {
                         self?.rememberPinPosition(origin, for: item.id)
                     }
                     notice = item == nil ? L("截图已贴到屏幕") : L("截图已保存，并贴到屏幕")
+                    if let item, let library { noticeFileURL = library.imageURL(item) }
                 }
             } catch { reportCaptureError(error, message: error.localizedDescription) }
         }
@@ -566,6 +573,7 @@ final class AppModel: ObservableObject {
         selected = [item.id]
         longScreenshotSaved = true
         notice = L("长截图已保存到保管箱")
+        noticeFileURL = library.imageURL(item)
     }
 
     func closeLongScreenshot() {
@@ -627,6 +635,7 @@ final class AppModel: ObservableObject {
         let item = try library.addImage(image, source: "标注", tag: tag, collectionID: editing?.collectionID)
         selected = [item.id]
         notice = L("标注图片已保存")
+        noticeFileURL = library.imageURL(item)
     }
 
     func compose(images: [VaultImage]? = nil, collectionID: UUID? = nil) {
@@ -710,6 +719,7 @@ final class AppModel: ObservableObject {
         if collage != nil { collageSaved = true }
         if longScreenshot != nil { longScreenshotSaved = true }
         notice = mode == .longScreenshot ? L("长截图已保存到保管箱") : L("拼图已保存到保管箱")
+        noticeFileURL = library.imageURL(item)
     }
 
     func edit(_ item: VaultImage) {
@@ -827,6 +837,7 @@ final class AppModel: ObservableObject {
             do {
                 try LibraryStore.writePNG(image, to: url)
                 notice = L("已导出 \(url.lastPathComponent)")
+                noticeFileURL = url
             } catch { errorMessage = error.localizedDescription }
         }
     }
@@ -1047,6 +1058,7 @@ final class AppModel: ObservableObject {
                 if let grid = options.grid { count = grid.divisions * grid.divisions }
                 else { count = options.processing.map { $0.resizeEnabled ? images.count * $0.sizes.count : images.count } ?? images.count }
                 notice = exportsDirectory ? L("已导出 \(count) 张图片") : L("已导出 \(output.lastPathComponent)")
+                noticeFileURL = output
             } catch is CancellationError {
                 notice = L("已取消导出")
             } catch {
@@ -1086,6 +1098,7 @@ final class AppModel: ObservableObject {
                     }
                 }
                 notice = L("已导出 \(output.lastPathComponent)")
+                noticeFileURL = output
             } catch is CancellationError {
                 notice = L("已取消导出")
             } catch {
@@ -1109,6 +1122,7 @@ final class AppModel: ObservableObject {
             do {
                 let count = try await library.importKeyframes(session)
                 notice = L("已将 \(count) 个关键帧导出到保管箱")
+                if count > 0 { noticeFileURL = library.screenshotDirectory }
             } catch is CancellationError {
                 notice = L("已取消导出")
             } catch {
@@ -1493,10 +1507,21 @@ final class AppModel: ObservableObject {
             return
         }
         if let stopError { throw stopError }
-        try library?.reloadSessions()
+        guard let library, let directory else { throw CollectionError.missingAsset }
+        try library.reloadSessions()
+        let fileURL: URL
+        if recorder.mode == .video {
+            guard let video = library.videos.first(where: { $0.deletingLastPathComponent() == directory }) else {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: directory.path])
+            }
+            fileURL = video
+        } else {
+            fileURL = directory.appendingPathComponent("player.html")
+        }
         let message = L("\(recorder.mode.title)已保存")
         notice = message
-        recordingCompletion.send((message, recordingRegion?.displayID))
+        noticeFileURL = fileURL
+        recordingCompletion.send((message, recordingRegion?.displayID, fileURL))
     }
 
     func prepareGIFRecording() throws -> URL {
@@ -1528,10 +1553,12 @@ final class AppModel: ObservableObject {
     func finishGIFRecording(at url: URL, pasteboard: NSPasteboard = .general) throws {
         let isPrivate = gifRecordingPrivate == true || privacyMode
         let message: String
+        let fileURL: URL?
         do {
             if isPrivate {
                 try copyGIF(at: url, to: pasteboard, includeFileURL: false)
                 message = L("GIF 已复制到剪贴板，未保存到保管箱")
+                fileURL = nil
             } else {
                 guard let library else { throw CollectionError.missingAsset }
                 let filename = try CaptureFileNaming.nextFilename(for: .recording, extension: "gif", defaults: defaults)
@@ -1540,8 +1567,10 @@ final class AppModel: ObservableObject {
                 let item = try library.importImages([namedURL], source: "GIF 录制")[0]
                 section = .images
                 selected = [item.id]
-                try copyGIF(at: library.imageURL(item), to: pasteboard)
+                let output = library.imageURL(item)
+                try copyGIF(at: output, to: pasteboard)
                 message = L("GIF 已保存到保管箱，并复制到剪贴板")
+                fileURL = output
             }
         } catch {
             let recordingError = error
@@ -1551,7 +1580,8 @@ final class AppModel: ObservableObject {
         }
         try discardGIFRecording()
         notice = message
-        recordingCompletion.send((message, recordingRegion?.displayID))
+        noticeFileURL = fileURL
+        recordingCompletion.send((message, recordingRegion?.displayID, fileURL))
     }
 
     private func copyGIF(at url: URL, to pasteboard: NSPasteboard = .general, includeFileURL: Bool = true) throws {

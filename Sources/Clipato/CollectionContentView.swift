@@ -235,41 +235,47 @@ struct CollectionContentView: View {
     }
 
     @ViewBuilder private func contextMenu(for asset: CollectionAsset) -> some View {
-        switch asset {
-        case .image(let id):
-            if let image = images[id] {
-                Button(L("预览")) { previewImage(id) }
-                Button(L("编辑标注")) { model.edit(image) }
-                    .disabled(model.preparingCollectionFrames)
-                Button(L("宫格切图…")) { model.prepareImageExport([image], mode: .files, tool: .grid) }
-                    .disabled(model.isExporting || model.preparingCollectionFrames)
-                Button(L("浮窗贴图")) { model.pin(image) }
-                Button(L("复制图片")) { model.copy(image) }
-            }
-        case .session(let id):
-            if let session = sessions[id] {
+        let multiple = selected.count > 1
+        let assets: Set<CollectionAsset> = multiple ? selected : [asset]
+        if !multiple {
+            switch asset {
+            case .image(let id):
+                if let image = images[id] {
+                    Button(L("预览")) { previewImage(id) }
+                    Button(L("编辑标注")) { model.edit(image) }
+                        .disabled(model.preparingCollectionFrames)
+                    Button(L("宫格切图…")) { model.prepareImageExport([image], mode: .files, tool: .grid) }
+                        .disabled(model.isExporting || model.preparingCollectionFrames)
+                    Button(L("浮窗贴图")) { model.pin(image) }
+                    Button(L("复制图片")) { model.copy(image) }
+                }
+            case .session(let id):
+                if let session = sessions[id] {
+                    Button(L("播放")) { open(asset) }
+                    Button(L("选择关键帧拼图…")) { pickingFrames = session }
+                        .disabled(model.preparingCollectionFrames)
+                    Menu(L("导出")) {
+                        Button(L("MP4 视频…")) { model.exportSession(session, format: .mp4) }
+                        Button(L("GIF 动图…")) { model.exportSession(session, format: .gif) }
+                        Button(L("导出到保管箱")) { model.exportSessionToVault(session) }
+                    }.disabled(model.isExporting || model.preparingCollectionFrames)
+                }
+            case .video:
                 Button(L("播放")) { open(asset) }
-                Button(L("选择关键帧拼图…")) { pickingFrames = session }
-                    .disabled(model.preparingCollectionFrames)
-                Menu(L("导出")) {
-                    Button(L("MP4 视频…")) { model.exportSession(session, format: .mp4) }
-                    Button(L("GIF 动图…")) { model.exportSession(session, format: .gif) }
-                    Button(L("导出到保管箱")) { model.exportSessionToVault(session) }
-                }.disabled(model.isExporting || model.preparingCollectionFrames)
             }
-        case .video:
-            Button(L("播放")) { open(asset) }
         }
-        Menu(L("颜色标签")) { AssetTagActions(selected: [tag(for: asset)]) { setTag($0, assets: [asset]) } }
+        Menu(L("颜色标签")) { AssetTagActions(selected: Set(assets.map { tag(for: $0) })) { setTag($0, assets: assets) } }
         Menu(L("加入收藏夹")) {
-            AddToCollectionMenu(library: library, assets: [asset], onError: { model.errorMessage = $0.localizedDescription })
+            AddToCollectionMenu(library: library, assets: assets, onError: { model.errorMessage = $0.localizedDescription })
         }
         Button(L("在 Finder 中显示")) {
-            if let url = url(for: asset) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            NSWorkspace.shared.activateFileViewerSelecting(visibleAssets.filter { assets.contains($0) }.compactMap { url(for: $0) })
         }
-        Divider()
-        Button(L("从当前收藏夹移除")) { remove([asset]) }
-            .disabled(!library.collectionMembers[collectionID, default: []].contains(asset))
+        if !multiple {
+            Divider()
+            Button(L("从当前收藏夹移除")) { remove([asset]) }
+                .disabled(!library.collectionMembers[collectionID, default: []].contains(asset))
+        }
     }
 
     private var selectionBar: some View {

@@ -65,7 +65,7 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         model.recordingCompletion.receive(on: RunLoop.main).sink { [weak self] completion in
             guard let self else { return }
             guard self.mainWindow?.isVisible != true || self.mainWindow?.isKeyWindow != true else { return }
-            self.recordingToast.show(message: completion.message, displayID: completion.displayID)
+            self.recordingToast.show(message: completion.message, displayID: completion.displayID, fileURL: completion.fileURL)
         }.store(in: &subscriptions)
         model.recorder.$isRecording.combineLatest(model.recorder.$isPaused).receive(on: RunLoop.main).sink { [weak self] recording, paused in
             self?.statusItem?.button?.image = recording

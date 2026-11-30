@@ -1,8 +1,24 @@
-import CoreGraphics
+import AppKit
 import XCTest
 @testable import Clipato
 
 final class RecordingCompletionToastTests: XCTestCase {
+    @MainActor
+    func testViewButtonAcceptsTheFirstClickAndForwardsItsExactFileWithoutOpeningFinder() {
+        _ = NSApplication.shared
+        let url = URL(fileURLWithPath: "/tmp/Clipato Recording/录制 01.gif")
+        var revealed: [URL] = []
+        let button = RecordingCompletionRevealButton(fileURL: url) { revealed.append($0) }
+        XCTAssertEqual(button.title, L("查看"))
+        XCTAssertEqual(button.toolTip, L("在 Finder 中显示"))
+        XCTAssertTrue(button.acceptsFirstMouse(for: nil))
+
+        button.performClick(nil)
+
+        XCTAssertEqual(revealed, [url])
+        XCTAssertNil(button.window)
+    }
+
     func testToastIsCenteredBelowTheTopOfTheRecordingScreensVisibleFrame() {
         let screen = CGRect(x: 0, y: 80, width: 1728, height: 1000)
         let frame = RecordingCompletionToast.frame(for: CGSize(width: 460, height: 48), within: screen)

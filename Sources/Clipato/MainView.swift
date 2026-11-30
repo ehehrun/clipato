@@ -87,6 +87,16 @@ struct MainView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent)
                     Text(notice).consoleFont(12)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let fileURL = model.noticeFileURL {
+                        Button(L("查看")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                            model.notice = nil
+                        }
+                        .buttonStyle(.plain).consoleFont(12, weight: .medium)
+                        .foregroundStyle(Palette.accent).fixedSize()
+                        .help(L("在 Finder 中显示"))
+                        .accessibilityIdentifier("console-toast-reveal")
+                    }
                     Button { model.notice = nil } label: {
                         Image(systemName: "xmark").consoleFont(10, weight: .medium)
                             .frame(width: 24, height: 24).contentShape(Rectangle())
