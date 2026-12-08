@@ -599,6 +599,22 @@ final class LibraryDatabase {
         }
     }
 
+    func delete(_ ids: [UUID]) throws {
+        guard !ids.isEmpty else { return }
+        try transaction {
+            try statement("DELETE FROM images WHERE id = ?") { statement in
+                for id in ids {
+                    try Task.checkCancellation()
+                    try bind(id.uuidString, to: statement, at: 1)
+                    try step(statement)
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                }
+            }
+            try Task.checkCancellation()
+        }
+    }
+
     func setTag(_ tag: AssetTag?, for ids: [UUID]) throws {
         try transaction {
             try statement("UPDATE images SET tag = ? WHERE id = ?") { statement in

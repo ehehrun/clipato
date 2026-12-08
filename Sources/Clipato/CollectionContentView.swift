@@ -26,6 +26,7 @@ struct CollectionContentView: View {
     @State private var preparingFrames: Task<Void, Never>?
     @State private var recentlySelectedID: UUID?
     @State private var previewedID: UUID?
+    @State private var barcodeImage: VaultImage?
     @State private var recordingThumbnailVersion = 0
 
     private var columns: [GridItem] {
@@ -58,11 +59,11 @@ struct CollectionContentView: View {
                 filterControls
                 ScrollView(.horizontal) { filterControls.fixedSize(horizontal: true, vertical: false) }
                     .scrollIndicators(.hidden)
-            }.frame(height: 28 * max(1, fontScale)).padding(.horizontal, 24).padding(.vertical, 10)
+            }.frame(height: 28 * max(1, fontScale)).padding(.horizontal, 16).padding(.vertical, 6)
             if unavailableCount > 0 {
                 Label(L("\(unavailableCount) 项暂不可用；连接对应磁盘后刷新列表。"), systemImage: "externaldrive.badge.exclamationmark")
                     .consoleFont(11).foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 6)
             }
             if visibleAssets.isEmpty {
                 ContentUnavailableView(unavailableCount > 0 ? L("内容暂不可用") : L("没有内容"), systemImage: "folder", description: Text(
@@ -83,7 +84,7 @@ struct CollectionContentView: View {
                                                           symbol: "square.stack")
                                 }
                         }
-                    }.padding(.horizontal, displayMode == .imagesOnly ? 12 : 24)
+                    }.padding(.horizontal, 16)
                         .padding(.bottom, displayMode == .imagesOnly ? 12 : 20)
                 }
             }
@@ -150,6 +151,7 @@ struct CollectionContentView: View {
             if let previewedID, !assets.contains(.image(previewedID)) { self.previewedID = nil }
         }
         .onChange(of: displayMode) { _, _ in previewedID = nil }
+        .onChange(of: LanguageSettings.shared.resolvedLanguage) { _, _ in rebuildAssets() }
         .onChange(of: model.selected) { _, _ in
             if selectedImageIDs != model.selected { rebuildAssets() }
         }
@@ -159,16 +161,23 @@ struct CollectionContentView: View {
                 pickingFrames = nil
             }
         }
+        .sheet(item: $barcodeImage) { image in
+            BarcodeContentsView(url: library.imageURL(image), onClose: { barcodeImage = nil })
+        }
     }
 
     private var filterControls: some View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
+                Image(systemName: "magnifyingglass").consoleFont(12).foregroundStyle(Palette.muted)
                 TextField(L("搜索"), text: $query).textFieldStyle(.plain).consoleFont(12)
                     .environment(\.isFocusEffectEnabled, true).accessibilityLabel(L("搜索收藏夹"))
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").consoleFont(12)
+                            .frame(width: 20 * max(1, fontScale), height: 28 * max(1, fontScale))
+                            .contentShape(Rectangle())
+                    }
                         .buttonStyle(.plain).foregroundStyle(Palette.muted)
                 }
             }.padding(.horizontal, 8).frame(height: 28 * max(1, fontScale))
@@ -181,26 +190,19 @@ struct CollectionContentView: View {
             Button {
                 Task { await loadFileInfo(refresh: true) }
             } label: {
-                Image(systemName: "arrow.clockwise").consoleFont(11)
-                    .frame(width: 26 * max(1, fontScale), height: 28 * max(1, fontScale)).contentShape(Rectangle())
+                Image(systemName: "arrow.clockwise").consoleFont(12)
+                    .frame(width: 28 * max(1, fontScale), height: 28 * max(1, fontScale)).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(refreshing).help(L("刷新文件大小")).accessibilityLabel(L("刷新文件大小"))
             Spacer(minLength: 6)
-            Menu {
-                Picker(L("展示模式"), selection: $displayMode) {
-                    Label(L("概览"), systemImage: VaultDisplayMode.imagesOnly.symbol).tag(VaultDisplayMode.imagesOnly)
-                    Label(L("卡片"), systemImage: VaultDisplayMode.standard.symbol).tag(VaultDisplayMode.standard)
-                }.pickerStyle(.inline)
-            } label: {
-                Label(displayMode.title, systemImage: displayMode.symbol)
-                    .consoleFont(11).menuLabel(minimumWidth: 0, padding: 4)
-            }
-            .menuStyle(.borderlessButton).fixedSize().help(L("展示模式"))
-            .accessibilityLabel(L("展示模式")).accessibilityValue(displayMode.title)
-            Text(L("\(visibleAssets.count) 项")).consoleFont(11).foregroundStyle(Palette.muted).fixedSize()
-            Button(!visibleAssets.isEmpty && selected.count == visibleAssets.count ? L("取消") : L("全选")) {
+            VaultDisplayModePicker(selection: $displayMode)
+            Text(L("\(visibleAssets.count) 项")).consoleFont(12).foregroundStyle(Palette.muted).fixedSize()
+            Button {
                 anchor = nil
                 setSelection(selected.count == visibleAssets.count ? [] : Set(visibleAssets))
-            }.buttonStyle(.plain).consoleFont(11).foregroundStyle(Palette.accent).fixedSize()
+            } label: {
+                Text(!visibleAssets.isEmpty && selected.count == visibleAssets.count ? L("取消") : L("全选"))
+                    .consoleFont(12).frame(height: 28 * max(1, fontScale)).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(Palette.accent).fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -242,6 +244,14 @@ struct CollectionContentView: View {
             case .image(let id):
                 if let image = images[id] {
                     Button(L("预览")) { previewImage(id) }
+                    Button(L("查看二维码/条形码内容")) {
+                        previewedID = nil
+                        barcodeImage = image
+                    }
+                    if image.filename.lowercased().hasSuffix(".gif") {
+                        Button(L("压缩 GIF…")) { model.prepareGIFCompression(image) }
+                            .disabled(model.imageProcessingNavigationBlocked || model.preparingCollectionFrames)
+                    }
                     Button(L("编辑标注")) { model.edit(image) }
                         .disabled(model.preparingCollectionFrames)
                     Button(L("宫格切图…")) { model.prepareImageExport([image], mode: .files, tool: .grid) }
@@ -282,8 +292,8 @@ struct CollectionContentView: View {
         ViewThatFits(in: .horizontal) {
             selectionControls(compact: false)
             selectionControls(compact: true)
-        }.padding(.horizontal, 24).padding(.vertical, 12)
-            .frame(minHeight: 54).fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
             .background(Palette.background)
             .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
@@ -404,6 +414,7 @@ struct CollectionContentView: View {
         case .image(let id):
             guard let image = images[id] else { return false }
             return image.filename.localizedCaseInsensitiveContains(query) || image.source.localizedCaseInsensitiveContains(query)
+                || image.sourceTitle.localizedCaseInsensitiveContains(query)
         case .session(let id):
             guard let session = sessions[id] else { return false }
             return L("关键帧").localizedCaseInsensitiveContains(query)
@@ -491,6 +502,8 @@ struct CollectionContentView: View {
     }
 
     private func open(_ asset: CollectionAsset) {
+        setSelection([asset])
+        anchor = asset
         let target: URL?
         switch asset {
         case .image(let id):

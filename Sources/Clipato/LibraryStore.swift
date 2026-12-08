@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 import Darwin
@@ -17,6 +18,19 @@ struct VaultImage: Identifiable, Codable, Hashable {
     var pointHeight: Double? = nil
     var pinX: Double? = nil
     var pinY: Double? = nil
+
+    var sourceTitle: String {
+        switch source {
+        case "截图": return L("截图")
+        case "长截图": return L("长截图")
+        case "标注": return L("标注")
+        case "拼图": return L("拼图")
+        case "导入": return L("导入")
+        case "关键帧": return L("关键帧")
+        case "GIF 录制": return L("GIF 录制")
+        default: return source
+        }
+    }
 
     func validatePointSize() throws {
         switch (pointWidth, pointHeight) {
@@ -367,6 +381,122 @@ final class LibraryStore: ObservableObject {
         protectedImageIDs.withLock { $0 = ids }
     }
 
+    func ignoreStorageUsageError() {
+        guard let error = storageUsageError else { return }
+        defaults.set(storageWarningFingerprint(error), forKey: "storage.ignoredWarning")
+        storageUsageError = nil
+    }
+
+    func missingImageRecords(in items: [VaultImage]) async throws -> [VaultImage] {
+        try Task.checkCancellation()
+        try reloadImages(refreshUsage: false)
+        let current = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0) })
+        let candidates = try items.compactMap { item -> (image: VaultImage, url: URL)? in
+            guard let image = current[item.id], image.filename == item.filename,
+                  image.directory == item.directory else { return nil }
+            let url = imageURL(image)
+            try storageDirectoryAccess.requireAccess(to: url)
+            return (image, url)
+        }
+        let scopes = storageDirectoryAccess.activeScopes
+        let worker = Task.detached(priority: .utility) {
+            defer { withExtendedLifetime(scopes) { } }
+            var missing: [VaultImage] = []
+            for candidate in candidates {
+                try Task.checkCancellation()
+                if try Self.isMissingImageFile(at: candidate.url) { missing.append(candidate.image) }
+            }
+            try Task.checkCancellation()
+            return missing
+        }
+        return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+    }
+
+    func removeMissingImageRecords(_ items: [VaultImage]) async throws -> [VaultImage] {
+        try Task.checkCancellation()
+        guard !items.isEmpty else { return [] }
+        guard !cleanupInProgress else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("正在清理…")])
+        }
+        cleanupInProgress = true
+        defer { cleanupInProgress = false }
+        await cancelStorageWorkAndWait()
+        try Task.checkCancellation()
+        try reloadImages(refreshUsage: false)
+        let current = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0) })
+        let candidates = try items.compactMap { item -> VaultImage? in
+            guard let image = current[item.id], image.filename == item.filename,
+                  image.directory == item.directory else { return nil }
+            try storageDirectoryAccess.requireAccess(to: imageURL(image))
+            return image
+        }
+        let root = root
+        let scopes = storageDirectoryAccess.activeScopes
+        let worker = Task.detached(priority: .utility) {
+            defer { withExtendedLifetime(scopes) { } }
+            return try Self.withImageLock(at: root, cancellable: true) {
+                let database = try LibraryDatabase(root: root)
+                var missing: [VaultImage] = []
+                for item in candidates {
+                    try Task.checkCancellation()
+                    guard let current = try database.image(item.id), current.filename == item.filename,
+                          current.directory == item.directory else { continue }
+                    let directory = current.directory ?? root.appendingPathComponent("Images").appendingPathComponent(current.id.uuidString)
+                    if try Self.isMissingImageFile(at: directory.appendingPathComponent(current.filename)) { missing.append(current) }
+                }
+                try database.delete(missing.map(\.id))
+                return missing
+            }
+        }
+        let removed = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+        // A committed removal must be published even when the caller was cancelled during COMMIT.
+        imageVersion = nil
+        try reloadImages(refreshUsage: false)
+        await thumbnails.invalidate(removed.map(imageURL))
+        await refreshStorageUsage(enforceQuota: false)
+        return removed
+    }
+
+    nonisolated private static func isMissingImageFile(at url: URL) throws -> Bool {
+        // An unavailable parent can be an offline disk; only a missing entry in an open directory is conclusive.
+        let parent = url.deletingLastPathComponent()
+        let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            let code = errno
+            switch code {
+            case ENOENT, EACCES, EPERM, ENOTDIR: return false
+            default: throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: parent.path])
+            }
+        }
+        var values = stat()
+        let result = fstatat(descriptor, url.lastPathComponent, &values, AT_SYMLINK_NOFOLLOW)
+        let code = errno
+        guard close(descriptor) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: parent.path])
+        }
+        if result == 0 { return false }
+        switch code {
+        case ENOENT: return true
+        case EACCES, EPERM: return false
+        default: throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
+        }
+    }
+
+    private func updateStorageUsageError(_ error: String?, clearIgnored: Bool = true) {
+        if let ignored = defaults.string(forKey: "storage.ignoredWarning") {
+            if let error, ignored == storageWarningFingerprint(error) {
+                storageUsageError = nil
+                return
+            }
+            if error != nil || clearIgnored { defaults.removeObject(forKey: "storage.ignoredWarning") }
+        }
+        storageUsageError = error
+    }
+
+    private func storageWarningFingerprint(_ error: String) -> String {
+        SHA256.hash(data: Data("\(root.path)\n\(error)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     func refreshStorageUsage(enforceQuota: Bool = true) async {
         scheduledStorageRefresh?.cancel()
         scheduledStorageRefresh = nil
@@ -399,13 +529,15 @@ final class LibraryStore: ObservableObject {
             guard generation == storageRefreshGeneration else { return }
             try reloadImages(refreshUsage: false)
             storageUsage = usage
-            storageUsageError = message
+            // A measurement-only refresh has not rechecked an outstanding over-quota warning.
+            let isOverLimit = storagePolicy.maximumBytes.map { usage.mediaBytes > $0 } == true
+            updateStorageUsageError(message, clearIgnored: enforceQuota || !isOverLimit)
             pendingNewImages.subtract(newImages)
         } catch is CancellationError {
         } catch {
             guard generation == storageRefreshGeneration else { return }
             storageUsage = nil
-            storageUsageError = error.localizedDescription
+            updateStorageUsageError(error.localizedDescription)
         }
         if generation == storageRefreshGeneration { storageRefreshTask = nil }
     }

@@ -12,8 +12,9 @@
 
 | 选项 | 默认 |
 | --- | --- |
-| Apple Silicon（arm64） | 勾选 |
-| Intel（x86_64） | 勾选 |
+| Universal（Apple Silicon 与 Intel 通用） | 勾选 |
+| Apple Silicon（arm64，单架构） | 不勾选 |
+| Intel（x86_64，单架构） | 不勾选 |
 | 运行 Release 测试 | 勾选 |
 | 备份已有同名安装包 | 不勾选 |
 | 创建 GitHub Release 并公开发布 | 不勾选 |
@@ -67,16 +68,18 @@ Nightly tag 末尾使用 `CFBundleVersion` 构建号，每次发布同一版本�
 
 原字段仍为 `CFBundleShortVersionString` 和 `CFBundleVersion`。后续打包、文件名和 tag 均使用这份配置。上传前需提交全部改动，工作区必须干净。更改构建号不会改变 Stable 的 `v<版本号>` tag；新建 Stable Release 需使用尚未发布的版本号。
 
-两种发布渠道都沿用 `adhoc` 签名，安装包尚未经过 Developer ID 签名和 Apple 公证。发布渠道与签名方式相互独立。每种已选架构在 `dist/` 下生成一个 `.dmg` 和对应 `.dmg.sha256`，例如：
+两种发布渠道都沿用 `adhoc` 签名，安装包尚未经过 Developer ID 签名和 Apple 公证。发布渠道与签名方式相互独立。默认生成一个同时包含 `arm64` 与 `x86_64` 的 Universal App 和 DMG，Apple Silicon 与 Intel Mac 使用同一份安装包。仍可明确选择单架构产物；每种已选架构在 `dist/` 下生成一个 `.dmg` 和对应 `.dmg.sha256`，例如：
 
 ```text
-Clipato-0.1.0-3-arm64.dmg
-Clipato-0.1.0-3-arm64.dmg.sha256
-Clipato-0.1.0-3-x86_64.dmg
-Clipato-0.1.0-3-x86_64.dmg.sha256
+Clipato-0.1.0-3-universal.dmg
+Clipato-0.1.0-3-universal.dmg.sha256
 ```
 
 已有同名文件不会静默覆盖。勾选备份后，旧文件移入 `dist/archive/`；否则需先修改构建号或自行处理旧文件。
+
+`./scripts/build-app.sh --stage-only` 与 `./scripts/build-dmg.sh` 也默认构建 Universal。开发时可用 `--arch arm64` 或 `--arch x86_64` 只构建指定架构。打包逐一校验两份可执行切片、dSYM UUID、导出符号、剥离状态与代码签名；不会在某个架构失败后退回单架构安装包。
+
+最低系统版本为 **macOS 14**。截图直接使用 macOS 14 的 `SCScreenshotManager`，界面和状态依赖 Observation、`ContentUnavailableView` 及对应 SwiftUI API；仅修改最低版本声明无法使它们在更早系统运行。系统声音录制仍按功能要求限制为 macOS 27 及以上。
 
 ## 版本功能记录
 
@@ -115,7 +118,9 @@ tag 注释含有 `Clipato-Local-Build: <commit SHA>`，标明此次本地构建�
 
 ## 云端打包
 
-日常推送和 PR 暂不触发工作流，也没有定时构建。推送 `v<版本号>` 或 `v<版本号>-nightly.<构建号>` tag 会触发双架构打包，并自动识别渠道。
+日常推送和 PR 暂不触发工作流，也没有定时构建。推送 `v<版本号>` 或 `v<版本号>-nightly.<构建号>` tag 会分别打包 `arm64`、`x86_64` 和 `universal` 三种 DMG，并自动识别渠道。
+
+三个打包任务并行运行：`arm64` 使用 Apple Silicon runner，`x86_64` 使用 Intel runner，两者分别运行原生测试；`universal` 使用 Apple Silicon runner 编译并合并两个切片，不重复运行 ARM 测试。构建成功后，Release 一并附上三份 DMG 和各自的 SHA-256 校验文件。任一任务失败都不会创建 Release；发行前仍需目标 macOS 版本的实际验证。
 
 也可在 Actions 中手动运行，选择 `channel` 为 `stable` 或 `nightly`。不填写 tag 时仅保存 Artifacts；填写现有 tag 时，所选渠道必须与 tag 一致，验证版本号 / 构建号并构建成功后直接公开发布。
 

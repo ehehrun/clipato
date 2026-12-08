@@ -86,12 +86,12 @@ private struct StorageDirectoryRows: View {
         let panel = NSOpenPanel()
         panel.title = kind == .screenshots ? L("选择截图保存位置") : L("选择录屏保存位置")
         panel.message = L("确认后检查目录读取、写入和删除权限；已有文件不会移动。")
-        panel.directoryURL = current
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let directory = panel.url else { return }
+        guard SavePanelDirectory.runModal(panel, initialDirectory: current) == .OK, let directory = panel.url else { return }
+        SavePanelDirectory.rememberDirectory(directory)
         defer { if DistributionChannel.isAppStore { directory.stopAccessingSecurityScopedResource() } }
         updateDirectory(directory, kind: kind)
     }
@@ -100,6 +100,7 @@ private struct StorageDirectoryRows: View {
         let panel = NSOpenPanel()
         panel.title = L("重新授权保存位置")
         panel.message = L("请选择原保存文件夹，以恢复访问；此操作不会移动文件。")
+        panel.identifier = NSUserInterfaceItemIdentifier("storage.reauthorizeDirectory")
         panel.directoryURL = directory
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

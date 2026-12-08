@@ -3,13 +3,31 @@ import SwiftUI
 struct GeneralSettingsView: View {
     @ObservedObject var model: AppModel
     @State private var confirmClearLibraryData = false
+    @State private var gifClipboardLimitText: String
+    @State private var gifClipboardLimitError: String?
+    @Environment(\.consoleFontScale) private var fontScale
+
+    init(model: AppModel) {
+        self.model = model
+        _gifClipboardLimitText = State(initialValue: String(model.gifClipboardLimitMB))
+    }
 
     var body: some View {
         Form {
             AppUpdateSettingsSection(model: model)
+            Section(L("应用行为")) {
+                Toggle(L("在 Dock 栏显示应用图标"), isOn: $model.showsDockIcon)
+                    .toggleStyle(.checkbox)
+                    .accessibilityIdentifier("show-dock-icon")
+                Text(L("默认关闭。开启后可从 Dock 打开控制台。"))
+                    .consoleFont(11).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            StatusMenuSettingsSection(model: model)
             ScreenshotSettingsSection()
             CaptureNamingSettingsSection()
             RecordingSettingsSection(model: model)
+            clipboardSettings
             StorageSettingsSection(model: model)
             if let library = model.library {
                 StorageQuotaSettingsSection(library: library)
@@ -51,6 +69,10 @@ struct GeneralSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .consoleTypography()
         .focusEffectDisabled()
+        .onChange(of: model.gifClipboardLimitMB) { _, value in
+            gifClipboardLimitText = String(value)
+            gifClipboardLimitError = nil
+        }
         .sheet(isPresented: $confirmClearLibraryData) {
             LibraryCleanupConfirmationView(model: model, onCancel: {
                 confirmClearLibraryData = false
@@ -59,6 +81,58 @@ struct GeneralSettingsView: View {
                 model.clearLibraryData(options: options)
             })
             .consoleTypography()
+        }
+    }
+
+    private var clipboardSettings: some View {
+        Section(L("剪贴板")) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(L("GIF 复制大小上限"))
+                Spacer(minLength: 12)
+                HStack(alignment: .center, spacing: 8) {
+                    TextField(L("GIF 复制大小上限"), text: $gifClipboardLimitText)
+                        .labelsHidden()
+                        .accessibilityLabel(L("GIF 复制大小上限"))
+                        .environment(\.isFocusEffectEnabled, true)
+                        .multilineTextAlignment(.trailing)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
+                        .frame(width: 76 * max(1, fontScale), height: 28 * max(1, fontScale))
+                        .accessibilityIdentifier("gif-clipboard-limit-mb")
+                        .onSubmit(saveGIFClipboardLimit)
+                        .onChange(of: gifClipboardLimitText) { _, _ in gifClipboardLimitError = nil }
+                    Text(verbatim: "MB").foregroundStyle(Palette.muted)
+                    Button(L("保存设置"), action: saveGIFClipboardLimit)
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(Int(gifClipboardLimitText) == model.gifClipboardLimitMB)
+                        .accessibilityIdentifier("save-gif-clipboard-limit")
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .consoleFont(12)
+            Text(L("默认 20 MB，允许 1–1024 MB。超过上限的 GIF 不写入剪贴板，并保留原剪贴板内容。"))
+                .consoleFont(11).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(L("1 MB = 1,000,000 字节。"))
+                .consoleFont(11).foregroundStyle(Palette.muted)
+            if let gifClipboardLimitError {
+                Label(gifClipboardLimitError, systemImage: "exclamationmark.triangle.fill")
+                    .consoleFont(11).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func saveGIFClipboardLimit() {
+        guard let value = Int(gifClipboardLimitText) else {
+            gifClipboardLimitError = L("请输入 1–1024 之间的整数（MB）。")
+            return
+        }
+        do {
+            try model.setGIFClipboardLimitMB(value)
+            gifClipboardLimitError = nil
+        } catch {
+            gifClipboardLimitError = error.localizedDescription
         }
     }
 }

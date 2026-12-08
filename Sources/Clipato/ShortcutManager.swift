@@ -3,18 +3,19 @@ import Carbon
 import Combine
 
 enum ShortcutAction: String, Codable, CaseIterable, Identifiable {
-    case captureRegion, pinLatest, toggleRecording, captureDisplay, fixedCapture, togglePinnedMousePassthrough, toggleGIFRecording
+    case captureRegion, pinLatest, toggleRecording, captureDisplay, fixedCapture, togglePinnedMousePassthrough, toggleGIFRecording, pauseRecording
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .captureRegion: return L("截取区域")
         case .pinLatest: return L("贴出最近图片")
-        case .toggleRecording: return L("开始 / 停止录屏")
+        case .toggleRecording: return L("开始 / 停止区域录屏")
         case .captureDisplay: return L("截取当前屏幕")
         case .fixedCapture: return L("固定区域连续截图")
         case .togglePinnedMousePassthrough: return L("贴图鼠标穿透")
         case .toggleGIFRecording: return L("开始 / 停止 GIF 录制")
+        case .pauseRecording: return L("暂停 / 继续录制")
         }
     }
 }

@@ -108,7 +108,7 @@ struct MainView: View {
                 .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line, lineWidth: 1) }
                 .frame(maxWidth: 520)
-                .padding(.horizontal, 24).padding(.top, 36)
+                .padding(.horizontal, 24).padding(.top, 28)
                 .transition(.opacity)
                 .accessibilityIdentifier("console-toast")
             }
@@ -149,7 +149,7 @@ struct MainView: View {
                     .accessibilityHidden(true)
                 Text("Clipato").consoleFont(14, weight: .semibold).lineLimit(1)
             }
-            .padding(.horizontal, 10).frame(height: 56 * scale).padding(.top, 24)
+            .padding(.horizontal, 10).frame(height: 44 * scale).padding(.top, 24)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     sidebarGroupTitle(L("资料库"))
@@ -197,8 +197,8 @@ struct MainView: View {
                 Text(section.title).consoleFont(12, weight: isSelected ? .semibold : .medium)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if section == .images, let library = model.library {
-                    ImageCount(library: library, isSelected: isSelected)
+                if let library = model.library, section == .images || section == .recordings {
+                    LibraryCount(library: library, section: section, isSelected: isSelected)
                 }
             }
             .padding(.leading, 10).padding(.trailing, 6)
@@ -228,6 +228,21 @@ struct MainView: View {
                         .foregroundStyle(Palette.muted)
                     Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
                     Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
+                case .gifSelection:
+                    Button(L("GIF 压缩")) { model.selectImageProcessingSource(.gifCompression) }
+                        .foregroundStyle(Palette.muted)
+                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
+                    Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
+                case .gifCompression:
+                    Button(L("GIF 压缩")) { model.selectImageProcessingSource(.gifCompression) }
+                        .foregroundStyle(Palette.muted)
+                    if let source = model.imageProcessingSource {
+                        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
+                        Button(source.title, action: model.returnToImageProcessingInput)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
+                    Text(L("参数设置")).consoleFont(14, weight: .semibold)
                 case .processing(let tool):
                     Button(tool.title) { model.selectImageProcessingSource(.tool(tool)) }
                         .foregroundStyle(Palette.muted)
@@ -284,9 +299,6 @@ struct MainView: View {
                 Button { model.capture(region: true) } label: { Label(model.capturing ? L("正在截图…") : L("截取区域"), systemImage: "viewfinder") }
                     .buttonStyle(AccentButtonStyle()).disabled(model.capturing || model.library == nil).fixedSize()
             } else if model.section == .recordings {
-                Button { model.section = .general } label: { Image(systemName: "gearshape") }
-                    .buttonStyle(QuietButtonStyle()).help(L("系统设置"))
-                    .accessibilityLabel(L("系统设置"))
                 Button { model.toggleRecording() } label: {
                     Label(model.selectingRecordingRegion ? L("正在框选…") : model.recordingBusy ? L("处理中…") : isRecording ? L("停止并保存") : L("开始录屏"),
                           systemImage: isRecording ? "stop.fill" : "record.circle")
@@ -299,7 +311,8 @@ struct MainView: View {
         }
         .buttonStyle(.plain).consoleFont(12)
         .disabled(model.section == .imageProcessing && model.imageProcessingNavigationBlocked)
-        .padding(.horizontal, 24).frame(height: 56 * max(1, appearance.consoleFontSize.scale))
+        .padding(.horizontal, model.section == .images || model.section == .recordings || model.section == .collections ? 16 : 24)
+        .frame(height: 44 * max(1, appearance.consoleFontSize.scale))
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 }
@@ -313,11 +326,13 @@ private struct CollectionTitle: View {
     }
 }
 
-private struct ImageCount: View {
+private struct LibraryCount: View {
     @ObservedObject var library: LibraryStore
+    let section: LibrarySection
     let isSelected: Bool
     var body: some View {
-        SidebarCount(count: library.images.count, isSelected: isSelected)
+        SidebarCount(count: section == .images ? library.images.count : library.sessions.count + library.videos.count,
+                     isSelected: isSelected)
     }
 }
 

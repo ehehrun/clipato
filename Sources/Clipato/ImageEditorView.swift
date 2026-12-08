@@ -235,7 +235,7 @@ struct ImageEditorView: View {
         HStack(spacing: 8) {
             Picker(L("涂抹方式"), selection: $mosaicShape) {
                 ForEach(MosaicShape.allCases) { shape in Text(shape.title).tag(shape) }
-            }.pickerStyle(.segmented).frame(minWidth: 120).frame(height: 28)
+            }.consoleSegmentedPicker().frame(minWidth: 120)
                 .fixedSize(horizontal: true, vertical: false)
             if mosaicShape == .brush {
                 Text(L("笔刷"))

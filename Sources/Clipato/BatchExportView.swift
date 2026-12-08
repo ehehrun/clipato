@@ -182,7 +182,7 @@ struct BatchExportView: View {
             Picker(L("格式"), selection: $options.imageFormat) {
                 Text("JPEG").tag(BatchImageFormat.jpeg)
                 Text("PNG").tag(BatchImageFormat.png)
-            }.pickerStyle(.segmented)
+            }.consoleSegmentedPicker()
             if options.imageFormat == .jpeg {
                 HStack(spacing: 10) {
                     Text(L("质量"))
@@ -206,7 +206,7 @@ struct BatchExportView: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK else { return }
+        guard SavePanelDirectory.runOpenModal(panel) == .OK else { return }
         do { try model.appendImageExportSources(panel.urls); inputError = nil }
         catch { inputError = error.localizedDescription }
     }
@@ -217,7 +217,7 @@ struct BatchExportView: View {
                 Text("PNG").tag(BatchImageFormat.png)
                 Text("JPEG").tag(BatchImageFormat.jpeg)
                 Text("PDF").tag(BatchImageFormat.pdf)
-            }.pickerStyle(.segmented)
+            }.consoleSegmentedPicker()
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(L("质量"))
@@ -247,7 +247,7 @@ struct BatchExportView: View {
             Picker(L("格式"), selection: $options.videoFormat) {
                 Text("MP4").tag(KeyframeExportFormat.mp4)
                 Text("GIF").tag(KeyframeExportFormat.gif)
-            }.pickerStyle(.segmented)
+            }.consoleSegmentedPicker()
             HStack(spacing: 8) {
                 ForEach([1, 5, 15], id: \.self) { fps in
                     Button { options.fps = fps } label: {

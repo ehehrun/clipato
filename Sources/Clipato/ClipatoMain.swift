@@ -5,6 +5,8 @@ import Darwin
 enum ClipatoMain {
     @MainActor
     static func main() async {
+        // Keep launch metadata available if Finder later moves or replaces this App bundle.
+        _ = AppVersion.number
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.isEmpty {
             ClipatoApp.main()

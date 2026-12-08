@@ -35,7 +35,7 @@ struct RecordingSettingsSection: View {
                 Text(L("直接录 · MP4")).tag(RecordingMode.video)
                 Text(L("关键帧")).tag(RecordingMode.keyframes)
             }
-            .pickerStyle(.segmented)
+            .consoleSegmentedPicker()
             .disabled(parametersDisabled)
             .accessibilityIdentifier("recording-mode")
             Text(model.recordingMode == .video
@@ -96,7 +96,7 @@ struct RecordingSettingsSection: View {
                                 }
                                 Text(L("自定义")).tag(Double?.none)
                             }
-                            .pickerStyle(.segmented).labelsHidden()
+                            .consoleSegmentedPicker().labelsHidden()
                             .accessibilityLabel(L("变化阈值"))
                             if usesCustomThreshold {
                                 HStack(spacing: 8) {

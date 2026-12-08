@@ -53,16 +53,18 @@ enum ImageProcessingRoute: Equatable {
     case toolSelection(ImageTool), processing(ImageTool)
     case renameSelection, renamePreview
     case scanSelection, scanResults
+    case gifSelection, gifCompression
 }
 
 enum ImageProcessingCapability: Equatable {
-    case tool(ImageTool), rename, scan(AssetScanMode)
+    case tool(ImageTool), rename, scan(AssetScanMode), gifCompression
 
     var title: String {
         switch self {
         case .tool(let tool): return tool.title
         case .rename: return L("批量命名")
         case .scan(let mode): return mode.title
+        case .gifCompression: return L("GIF 压缩 / 视频转 GIF")
         }
     }
 }
@@ -104,6 +106,7 @@ struct LongScreenshotSelection: Identifiable {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var library: LibraryStore?
+    @Published private(set) var canPinLatestImage = false
     @Published var section: LibrarySection = .images
     @Published var selectedCollectionID: UUID?
     @Published private(set) var preparingCollectionFrames = false
@@ -113,6 +116,13 @@ final class AppModel: ObservableObject {
             NSApp.appearance = theme.appearance
         }
     }
+    @Published var showsDockIcon: Bool {
+        didSet { defaults.set(showsDockIcon, forKey: "showsDockIcon") }
+    }
+    @Published private(set) var gifClipboardLimitMB: Int
+    private static let gifClipboardLimitKey = "gifClipboardLimitMB"
+    static let defaultGIFClipboardLimitMB = 20
+    var maximumGIFClipboardBytes: Int64 { Int64(gifClipboardLimitMB) * 1_000_000 }
     @Published var privacyMode: Bool {
         didSet {
             defaults.set(privacyMode, forKey: "privacyMode")
@@ -125,6 +135,7 @@ final class AppModel: ObservableObject {
     private var updateCheckTask: Task<Void, Never>?
     @Published var selected: Set<UUID> = [] { didSet { updateStorageProtection() } }
     @Published var query = ""
+    @Published private(set) var vaultBarcodeFilterIDs: Set<UUID>?
     @Published var editing: EditingImage? {
         didSet {
             if editing == nil { editingSourceID = nil }
@@ -188,7 +199,7 @@ final class AppModel: ObservableObject {
     }
     @Published var capturing = false
     @Published var sampleRate = 2.0
-    @Published var recordingMode: RecordingMode = .keyframes
+    @Published var recordingMode: RecordingMode = .video
     @Published var gifRecordingSettings = GIFRecordingSettings()
     @Published var videoFrameRate = 30.0
     @Published var capturesSystemAudio = false
@@ -207,6 +218,9 @@ final class AppModel: ObservableObject {
     private(set) var scanMode = AssetScanMode.duplicates
     @Published private(set) var imageProcessingRoute: ImageProcessingRoute?
     @Published private(set) var imageProcessingSource: ImageProcessingSource?
+    @Published private(set) var gifCompression: GIFCompressionModel?
+    @Published private var closingGIFCompressions: [GIFCompressionModel] = []
+    var hasPendingGIFCompression: Bool { gifCompression != nil || !closingGIFCompressions.isEmpty }
     @Published var scanDeletionInProgress = false
     @Published private(set) var clearingLibraryData = false
     @Published private(set) var exportingSessionID: UUID?
@@ -224,18 +238,21 @@ final class AppModel: ObservableObject {
         library != nil && !clearingLibraryData && !capturing && !recordingBusy && !recorder.isRecording
             && !selectingRecordingRegion && fixedCaptureRegion == nil && !hasCollageWorkspace && editing == nil
             && !preparingCollectionFrames && !isExporting && !scanDeletionInProgress
-            && imageProcessingRoute == nil && batchExportMode == nil && renameItem == nil
+            && imageProcessingRoute == nil && closingGIFCompressions.isEmpty && batchExportMode == nil && renameItem == nil
+            && pendingPrivateGIFURL == nil
     }
     let recorder = KeyframeRecorder()
     let screenshots: ScreenshotController
     let recordingOverlay = RecordingRegionOverlay()
     let fixedCaptureOverlay = FixedCaptureOverlay()
     let shortcuts: ShortcutManager
+    let statusMenuSettings: StatusMenuSettings
     let libraryRoot: URL
     private let defaults: UserDefaults
     private var recordingTag: AssetTag?
     private var gifRecordingPrivate: Bool?
     private(set) var gifRecordingDirectory: URL?
+    @Published private(set) var pendingPrivateGIFURL: URL?
     private var recordingTask: Task<Void, Never>?
     private var recordingMetrics: AnyCancellable?
     private var collectionChanges: AnyCancellable?
@@ -245,6 +262,10 @@ final class AppModel: ObservableObject {
     init(root: URL? = nil, shortcuts: ShortcutManager? = nil, defaults: UserDefaults = .standard,
          fixedCaptureImage: ((RecordingRegion, [CGWindowID]) async throws -> CGImage)? = nil) {
         self.defaults = defaults
+        defaults.register(defaults: [Self.gifClipboardLimitKey: Self.defaultGIFClipboardLimitMB])
+        gifClipboardLimitMB = defaults.integer(forKey: Self.gifClipboardLimitKey)
+        showsDockIcon = defaults.bool(forKey: "showsDockIcon")
+        statusMenuSettings = StatusMenuSettings(defaults: defaults)
         let privacyMode = defaults.bool(forKey: "privacyMode")
         self.privacyMode = privacyMode
         if privacyMode {
@@ -619,7 +640,7 @@ final class AppModel: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.message = L("导入的图片保留原文件名与原始文件内容。")
-        if panel.runModal() == .OK {
+        if SavePanelDirectory.runOpenModal(panel, defaults: defaults) == .OK {
             do {
                 try library.importImages(panel.urls)
                 section = .images
@@ -764,6 +785,20 @@ final class AppModel: ObservableObject {
         catch { errorMessage = error.localizedDescription }
     }
 
+    func refreshRecentImageAvailability() {
+        guard !clearingLibraryData else {
+            if canPinLatestImage { canPinLatestImage = false }
+            return
+        }
+        do {
+            let available = try library?.recentImage() != nil
+            if canPinLatestImage != available { canPinLatestImage = available }
+        } catch {
+            if canPinLatestImage { canPinLatestImage = false }
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func pinLatest() {
         guard !clearingLibraryData else { return }
         guard let library else {
@@ -817,7 +852,12 @@ final class AppModel: ObservableObject {
         guard let library else { return }
         do {
             if item.filename.lowercased().hasSuffix(".gif") {
-                try copyGIF(at: library.imageURL(item))
+                let url = library.imageURL(item)
+                guard try copyGIF(at: url) else {
+                    notice = L("GIF 超过 \(gifClipboardLimitMB) MB，未复制到剪贴板，请在保管箱查看。")
+                    noticeFileURL = url
+                    return
+                }
             } else {
                 copyImage(try library.loadImage(item))
             }
@@ -828,11 +868,8 @@ final class AppModel: ObservableObject {
     func export(_ image: CGImage, filename: String) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.directoryURL = SavePanelDirectory.lastDirectory(defaults: defaults) ?? (privacyMode
-            ? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
-            : library?.screenshotDirectory)
         panel.nameFieldStringValue = filename
-        if panel.runModal() == .OK, let url = panel.url {
+        if SavePanelDirectory.runModal(panel, defaults: defaults) == .OK, let url = panel.url {
             SavePanelDirectory.rememberFile(url, defaults: defaults)
             do {
                 try LibraryStore.writePNG(image, to: url)
@@ -844,6 +881,14 @@ final class AppModel: ObservableObject {
 
     func prepareImageExport(_ images: [VaultImage], mode: BatchExportMode, tool: ImageTool? = nil) {
         guard !imageProcessingNavigationBlocked, !images.isEmpty, let library else { return }
+        if tool == .compress, images.contains(where: { $0.filename.lowercased().hasSuffix(".gif") }) {
+            guard images.count == 1 else {
+                errorMessage = L("GIF 压缩请一次选择一个文件。")
+                return
+            }
+            prepareGIFCompression(images[0])
+            return
+        }
         guard tool != .grid || images.count == 1 else {
             errorMessage = L("宫格切图仅支持单张图片。")
             return
@@ -864,32 +909,61 @@ final class AppModel: ObservableObject {
     func chooseExternalImageProcessing(_ capability: ImageProcessingCapability) {
         guard !imageProcessingNavigationBlocked else { return }
         let panel = NSOpenPanel()
-        panel.title = L("选择要处理的图片")
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = capability != .tool(.grid)
+        panel.title = capability == .gifCompression ? L("选择 GIF 或视频") : L("选择要处理的图片")
+        panel.allowedContentTypes = capability == .gifCompression ? [.gif, .movie] : [.image]
+        panel.allowsMultipleSelection = capability != .tool(.grid) && capability != .gifCompression
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK else { return }
+        guard SavePanelDirectory.runOpenModal(panel, defaults: defaults) == .OK else { return }
         do { try prepareExternalImages(panel.urls, for: capability) }
         catch { errorMessage = error.localizedDescription }
     }
 
     func prepareExternalImages(_ sourceURLs: [URL], for capability: ImageProcessingCapability) throws {
         guard !imageProcessingNavigationBlocked else { return }
-        let urls = try validatedProcessingImages(sourceURLs)
+        if capability == .gifCompression, sourceURLs.count != 1 {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("GIF 压缩请一次选择一个文件。")])
+        }
+        let isMovie = capability == .gifCompression
+            && UTType(filenameExtension: sourceURLs[0].pathExtension)?.conforms(to: .movie) == true
+        let urls: [URL]
+        if isMovie {
+            guard sourceURLs[0].isFileURL else {
+                throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: sourceURLs[0]])
+            }
+            urls = sourceURLs
+        } else {
+            urls = try validatedProcessingImages(sourceURLs)
+        }
         switch capability {
         case .tool(.grid):
             guard urls.count == 1 else {
-                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("宫格切图仅支持单张图片。")])
+                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    L("宫格切图仅支持单张图片。")])
             }
-        case .rename, .scan:
+        case .rename:
             guard urls.count >= 2 else {
                 throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请至少选择 2 张图片。")])
             }
             try validateExternalProcessingFiles(urls)
-        case .tool: break
+        case .scan(let mode):
+            guard urls.count >= mode.minimumSelectionCount else {
+                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    mode.minimumSelectionCount == 1 ? L("请至少选择一张图片。") : L("请至少选择 2 张图片。")])
+            }
+            try validateExternalProcessingFiles(urls)
+        case .tool, .gifCompression: break
         }
         guard !urls.isEmpty else {
             throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请至少选择一张图片。")])
+        }
+        if capability == .gifCompression, !isMovie { try validateGIFCompressionSource(urls[0]) }
+        if capability == .tool(.compress), urls.contains(where: { $0.pathExtension.lowercased() == "gif" }) {
+            guard urls.count == 1 else {
+                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("GIF 压缩请一次选择一个文件。")])
+            }
+            try validateGIFCompressionSource(urls[0])
+            prepareGIFCompression(at: urls[0], source: .files)
+            return
         }
         dismissImageProcessing()
         imageProcessingSource = .files
@@ -908,7 +982,84 @@ final class AppModel: ObservableObject {
             scanMode = mode
             externalScanURLs = urls
             imageProcessingRoute = .scanResults
+        case .gifCompression:
+            gifCompression = GIFCompressionModel(sourceURL: urls[0], isMovie: isMovie)
+            imageProcessingRoute = .gifCompression
+            updateStorageProtection()
         }
+    }
+
+    func prepareGIFCompression(_ image: VaultImage) {
+        guard !imageProcessingNavigationBlocked, let library else { return }
+        do {
+            let url = library.imageURL(image)
+            try validateGIFCompressionSource(url)
+            prepareGIFCompression(at: url, source: .vault)
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func validateGIFCompressionSource(_ url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetType(source) == UTType.gif.identifier as CFString,
+              CGImageSourceGetStatus(source) == .statusComplete else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请选择完整的 GIF 文件。")])
+        }
+    }
+
+    private func prepareGIFCompression(at url: URL, source: ImageProcessingSource) {
+        dismissImageProcessing()
+        gifCompression = GIFCompressionModel(sourceURL: url)
+        imageProcessingSource = source
+        imageProcessingRoute = .gifCompression
+        section = .imageProcessing
+        updateStorageProtection()
+    }
+
+    private func closeGIFCompression() {
+        guard let previous = gifCompression else { return }
+        closingGIFCompressions.append(previous)
+        gifCompression = nil
+        Task { [weak self] in
+            await previous.cancelAndWait()
+            guard let self else { return }
+            self.closingGIFCompressions.removeAll { $0 === previous }
+            self.updateStorageProtection()
+        }
+    }
+
+    func saveCompressedGIF(at preview: URL, sourceURL: URL) {
+        guard !isExporting else { return }
+        do {
+            let input = try FileHandle(forReadingFrom: preview)
+            let original = try FileHandle(forReadingFrom: sourceURL)
+            let panel = NSSavePanel()
+            panel.title = L("另存压缩后的 GIF")
+            panel.allowedContentTypes = [.gif]
+            panel.nameFieldStringValue = sourceURL.deletingPathExtension().lastPathComponent + "-compressed.gif"
+            panel.isExtensionHidden = false
+            guard SavePanelDirectory.runModal(panel, defaults: defaults) == .OK, let output = panel.url else { return }
+            SavePanelDirectory.rememberFile(output, defaults: defaults)
+            imageExportID = UUID()
+            exportFilename = output.lastPathComponent
+            exportIsIndeterminate = true
+            exportTask = Task {
+                defer {
+                    imageExportID = nil
+                    exportTask = nil
+                    exportIsIndeterminate = false
+                }
+                let worker = Task.detached(priority: .userInitiated) {
+                    try GIFCompressionExport.copy(preview: input, original: original, originalURL: sourceURL, output: output)
+                }
+                do {
+                    try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                    notice = L("已导出 \(output.lastPathComponent)")
+                    noticeFileURL = output
+                } catch is CancellationError {
+                    notice = L("已取消导出")
+                } catch { errorMessage = error.localizedDescription }
+            }
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func validateExternalProcessingFiles(_ urls: [URL]) throws {
@@ -997,9 +1148,8 @@ final class AppModel: ObservableObject {
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.canCreateDirectories = true
-            panel.directoryURL = SavePanelDirectory.lastDirectory(defaults: defaults) ?? library?.screenshotDirectory
             panel.message = L("选择导出目录；已有同名文件不会被覆盖。")
-            guard panel.runModal() == .OK, let directory = panel.url else { return }
+            guard SavePanelDirectory.runModal(panel, defaults: defaults) == .OK, let directory = panel.url else { return }
             SavePanelDirectory.rememberDirectory(directory, defaults: defaults)
             output = directory
         } else {
@@ -1019,10 +1169,9 @@ final class AppModel: ObservableObject {
             }
             panel.title = L("导出\(options.mode == .zip ? L("压缩包") : options.mode == .video ? options.videoFormat.title : "PDF")")
             panel.allowedContentTypes = [contentType]
-            panel.directoryURL = SavePanelDirectory.lastDirectory(defaults: defaults) ?? library?.screenshotDirectory
-            panel.nameFieldStringValue = "Clipato-\(images.count)张图片.\(extensionName)"
+            panel.nameFieldStringValue = L("Clipato-\(images.count)张图片") + "." + extensionName
             panel.isExtensionHidden = false
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+            guard SavePanelDirectory.runModal(panel, defaults: defaults) == .OK, let url = panel.url else { return }
             SavePanelDirectory.rememberFile(url, defaults: defaults)
             output = url
         }
@@ -1071,12 +1220,11 @@ final class AppModel: ObservableObject {
         guard !isExporting else { return }
         let panel = NSSavePanel()
         panel.title = L("导出\(format.title)")
-        panel.directoryURL = SavePanelDirectory.lastDirectory(defaults: defaults) ?? library?.recordingDirectory
         panel.allowedContentTypes = [format == .mp4 ? .mpeg4Movie : .gif]
         let name = session.manifest.name ?? "Clipato-\(session.id.uuidString.prefix(8))"
         panel.nameFieldStringValue = "\(name).\(format.rawValue)"
         panel.isExtensionHidden = false
-        guard panel.runModal() == .OK, let output = panel.url else { return }
+        guard SavePanelDirectory.runModal(panel, defaults: defaults) == .OK, let output = panel.url else { return }
         SavePanelDirectory.rememberFile(output, defaults: defaults)
 
         exportingSessionID = session.id
@@ -1137,6 +1285,11 @@ final class AppModel: ObservableObject {
 
     private func updateStorageProtection() {
         var ids = selected.union(exportSourceIDs).union(collageSourceIDs).union(longScreenshotSourceIDs)
+        let gifSources = closingGIFCompressions.map(\.sourceURL) + (gifCompression.map { [$0.sourceURL] } ?? [])
+        if !gifSources.isEmpty, let library {
+            let urls = Set(gifSources)
+            ids.formUnion(library.images.filter { urls.contains(library.imageURL($0)) }.map(\.id))
+        }
         for case .image(let id) in batchRenameAssets { ids.insert(id) }
         for case .image(let id) in scanAssets { ids.insert(id) }
         if let editingSourceID { ids.insert(editingSourceID) }
@@ -1144,9 +1297,12 @@ final class AppModel: ObservableObject {
     }
 
     func cancelExportAndWait() async {
-        guard let exportTask else { return }
-        exportTask.cancel()
-        await exportTask.value
+        if let exportTask {
+            exportTask.cancel()
+            await exportTask.value
+        }
+        if let gifCompression { await gifCompression.cancelAndWait() }
+        for compression in closingGIFCompressions { await compression.cancelAndWait() }
     }
 
     var selectedImageCollectionCount: Int {
@@ -1245,12 +1401,18 @@ final class AppModel: ObservableObject {
         case .scan(let mode):
             scanMode = mode
             imageProcessingRoute = .scanSelection
+        case .gifCompression:
+            selected = []
+            imageProcessingRoute = .gifSelection
         }
     }
 
     func returnToImageProcessingInput() {
         guard !imageProcessingNavigationBlocked else { return }
         switch imageProcessingRoute {
+        case .gifCompression:
+            if imageProcessingSource == .vault { chooseVaultImageProcessing(.gifCompression) }
+            else { selectImageProcessingSource(.gifCompression) }
         case .processing(let tool):
             guard imageProcessingSource == .vault else {
                 selectImageProcessingSource(.tool(tool))
@@ -1280,6 +1442,7 @@ final class AppModel: ObservableObject {
 
     func dismissImageProcessing() {
         guard !imageProcessingNavigationBlocked else { return }
+        closeGIFCompression()
         dismissImageExport()
         batchRenameAssets = []
         scanAssets = []
@@ -1302,9 +1465,26 @@ final class AppModel: ObservableObject {
         dismissImageProcessing()
     }
 
+    func showBarcodeResultsInVault(_ ids: Set<UUID>) {
+        guard !imageProcessingNavigationBlocked, imageProcessingRoute == .scanResults,
+              scanMode == .barcodes, imageProcessingSource == .vault, let library else { return }
+        let scope = Set(scanAssets.compactMap { if case .image(let id) = $0 { return id }; return nil })
+        let matches = ids.intersection(scope).intersection(library.images.map(\.id))
+        selected = matches
+        dismissImageProcessing()
+        query = ""
+        defaults.set(CollectionFilter.all.rawValue, forKey: "vaultCollectionFilter")
+        vaultBarcodeFilterIDs = matches
+        section = .images
+    }
+
+    func clearVaultBarcodeFilter() {
+        vaultBarcodeFilterIDs = nil
+    }
+
     func prepareAssetScan(_ assets: [CollectionAsset], mode: AssetScanMode) {
         let eligible = mode.eligibleAssets(in: assets)
-        guard eligible.count >= 2, !imageProcessingNavigationBlocked else { return }
+        guard eligible.count >= mode.minimumSelectionCount, !imageProcessingNavigationBlocked else { return }
         dismissImageProcessing()
         scanMode = mode
         scanAssets = eligible
@@ -1358,6 +1538,10 @@ final class AppModel: ObservableObject {
     }
 
     private func toggleRecording(gif: Bool) {
+        guard pendingPrivateGIFURL == nil else {
+            notice = L("请先另存或取消当前的隐私 GIF。")
+            return
+        }
         guard !clearingLibraryData, !recordingBusy, fixedCaptureRegion == nil, recorder.isRecording || !capturing else { return }
         let isGIFRecording = recorder.isRecording ? recorder.mode == .gif : gif
         recordingBusy = true
@@ -1525,6 +1709,9 @@ final class AppModel: ObservableObject {
     }
 
     func prepareGIFRecording() throws -> URL {
+        guard pendingPrivateGIFURL == nil else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请先另存或取消当前的隐私 GIF。")])
+        }
         if !privacyMode {
             guard let library else { throw CollectionError.missingAsset }
             try library.validateStorageDirectory(for: .screenshots)
@@ -1536,11 +1723,24 @@ final class AppModel: ObservableObject {
         return directory
     }
 
+    func setGIFClipboardLimitMB(_ value: Int) throws {
+        guard (1...1024).contains(value) else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请输入 1–1024 之间的整数（MB）。")])
+        }
+        defaults.set(value, forKey: Self.gifClipboardLimitKey)
+        gifClipboardLimitMB = value
+    }
+
     func discardGIFRecording() throws {
-        let directory = gifRecordingDirectory
+        let wasAwaitingSave = pendingPrivateGIFURL != nil
+        if let directory = gifRecordingDirectory {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile { }
+        }
         gifRecordingDirectory = nil
         gifRecordingPrivate = nil
-        if let directory { try FileManager.default.removeItem(at: directory) }
+        pendingPrivateGIFURL = nil
+        if wasAwaitingSave { notice = nil }
     }
 
     private func reportGIFRecordingError(_ error: Error) {
@@ -1556,7 +1756,13 @@ final class AppModel: ObservableObject {
         let fileURL: URL?
         do {
             if isPrivate {
-                try copyGIF(at: url, to: pasteboard, includeFileURL: false)
+                guard try copyGIF(at: url, to: pasteboard, includeFileURL: false) else {
+                    let message = L("GIF 超过 \(gifClipboardLimitMB) MB，未复制到剪贴板；隐私模式不保存到保管箱，请手动另存。")
+                    pendingPrivateGIFURL = url
+                    notice = message
+                    recordingCompletion.send((message, recordingRegion?.displayID, nil))
+                    return
+                }
                 message = L("GIF 已复制到剪贴板，未保存到保管箱")
                 fileURL = nil
             } else {
@@ -1568,8 +1774,9 @@ final class AppModel: ObservableObject {
                 section = .images
                 selected = [item.id]
                 let output = library.imageURL(item)
-                try copyGIF(at: output, to: pasteboard)
-                message = L("GIF 已保存到保管箱，并复制到剪贴板")
+                let copied = try copyGIF(at: output, to: pasteboard)
+                message = copied ? L("GIF 已保存到保管箱，并复制到剪贴板")
+                    : L("GIF 超过 \(gifClipboardLimitMB) MB，未复制到剪贴板，请在保管箱查看。")
                 fileURL = output
             }
         } catch {
@@ -1584,16 +1791,39 @@ final class AppModel: ObservableObject {
         recordingCompletion.send((message, recordingRegion?.displayID, fileURL))
     }
 
-    private func copyGIF(at url: URL, to pasteboard: NSPasteboard = .general, includeFileURL: Bool = true) throws {
-        let item = NSPasteboardItem()
+    func savePrivateGIF(to output: URL) throws {
+        guard let source = pendingPrivateGIFURL, let directory = gifRecordingDirectory else {
+            throw CollectionError.missingAsset
+        }
+        let destination = output.resolvingSymlinksInPath().standardizedFileURL
+        let temporary = directory.resolvingSymlinksInPath().standardizedFileURL
+        guard destination != temporary, !destination.path.hasPrefix(temporary.path + "/") else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请选择临时录制目录之外的保存位置。")])
+        }
+        let file = try FileHandle(forReadingFrom: source)
+        try GIFCompressionExport.copy(preview: file, original: file, originalURL: source, output: output)
+        try discardGIFRecording()
+        let message = L("GIF 已另存，未保存到保管箱")
+        notice = message
+        noticeFileURL = output
+        recordingCompletion.send((message, nil, output))
+    }
+
+    private func copyGIF(at url: URL, to pasteboard: NSPasteboard = .general, includeFileURL: Bool = true) throws -> Bool {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard (attributes[.size] as! NSNumber).int64Value <= maximumGIFClipboardBytes else { return false }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
+        guard data.count <= maximumGIFClipboardBytes else { return false }
+        let item = NSPasteboardItem()
+        // File consumers such as Finder should receive the GIF file before considering image data.
         if includeFileURL { item.setString(url.absoluteString, forType: .fileURL) }
+        item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
             let message = includeFileURL ? L("GIF 已保存，但无法写入剪贴板。") : L("GIF 无法写入剪贴板。")
             throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
         }
+        return true
     }
 
     func cancelRecordingSelection() async {

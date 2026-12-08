@@ -4,6 +4,7 @@ import os
 import hashlib
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -191,13 +192,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.commit = self.git("rev-parse", "HEAD")
         self.assert_valid("stable", event="workflow_dispatch")
 
-    def test_release_body_contains_version_changes_before_existing_installation_notes(self):
+    def release_fixture(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         step = source.split("      - name: Verify assets and publish Release\n", 1)[1]
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1]).split("\ngh release create ", 1)[0]
+        script, separator, _ = textwrap.dedent(step.split("        run: |\n", 1)[1]).partition("\ngh release create ")
+        self.assertTrue(separator, "The fixture must stop before the real publish command.")
+        script += '\nprintf \'%s\\n\' "${assets[@]}"\n'
         assets = self.root / "release-assets"
         assets.mkdir()
-        for architecture in ("arm64", "x86_64"):
+        for architecture in ("arm64", "x86_64", "universal"):
             image = assets / f"Clipato-1.2.3-4-{architecture}.dmg"
             image.write_bytes(architecture.encode("ascii"))
             digest = hashlib.sha256(image.read_bytes()).hexdigest()
@@ -213,13 +216,23 @@ class ReleaseWorkflowTests(unittest.TestCase):
             encoding="utf-8",
         )
         checksum.chmod(0o755)
+        environment = dict(os.environ, VERSION="1.2.3", BUILD="4", RUNNER_TEMP=str(self.root),
+                           PATH=str(binary) + os.pathsep + os.environ["PATH"])
+        return assets, script, environment
+
+    def test_release_body_contains_version_changes_before_existing_installation_notes(self):
+        assets, script, environment = self.release_fixture()
         for channel in ("stable", "nightly"):
             with self.subTest(channel=channel):
-                environment = dict(os.environ, VERSION="1.2.3", BUILD="4", CHANNEL=channel, RUNNER_TEMP=str(self.root),
-                                   PATH=str(binary) + os.pathsep + os.environ["PATH"])
-                result = subprocess.run(["bash", "-e", "-c", script], cwd=assets, env=environment,
+                result = subprocess.run(["bash", "-e", "-c", script], cwd=assets, env=dict(environment, CHANNEL=channel),
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                expected_assets = [
+                    f"Clipato-1.2.3-4-{architecture}{extension}"
+                    for architecture in ("arm64", "x86_64", "universal")
+                    for extension in (".dmg", ".dmg.sha256")
+                ]
+                self.assertEqual(result.stdout.splitlines(), expected_assets)
                 body = (self.root / "release-notes.md").read_text(encoding="utf-8")
                 self.assertTrue(body.startswith("## 本次更新\n"))
                 self.assertIn("录制工具栏功能提示。", body)
@@ -227,8 +240,70 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertLess(body.index("## 本次更新"), body.index("## 下载"))
                 self.assertIn(f"渠道：{channel.title()}", body)
                 self.assertIn("## 安装说明", body)
-                self.assertIn("-arm64.dmg", body)
-                self.assertIn("-x86_64.dmg", body)
+                for architecture in ("arm64", "x86_64", "universal"):
+                    self.assertIn(f"-{architecture}.dmg", body)
+                self.assertIn("Apple Silicon", body)
+                self.assertIn("Intel", body)
+
+    def test_release_rejects_a_missing_image_or_checksum_for_every_architecture(self):
+        assets, script, environment = self.release_fixture()
+        for architecture in ("arm64", "x86_64", "universal"):
+            for extension in (".dmg", ".dmg.sha256"):
+                with self.subTest(architecture=architecture, extension=extension):
+                    path = assets / f"Clipato-1.2.3-4-{architecture}{extension}"
+                    original = path.read_bytes()
+                    path.unlink()
+                    try:
+                        result = subprocess.run(["bash", "-e", "-c", script], cwd=assets,
+                                                env=dict(environment, CHANNEL="stable"), capture_output=True, text=True)
+                        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertFalse((self.root / "release-notes.md").exists())
+                    finally:
+                        path.write_bytes(original)
+
+    def test_release_rejects_a_changed_image_for_every_architecture(self):
+        assets, script, environment = self.release_fixture()
+        for architecture in ("arm64", "x86_64", "universal"):
+            with self.subTest(architecture=architecture):
+                path = assets / f"Clipato-1.2.3-4-{architecture}.dmg"
+                original = path.read_bytes()
+                path.write_bytes(original + b"changed after checksum")
+                try:
+                    result = subprocess.run(["bash", "-e", "-c", script], cwd=assets,
+                                            env=dict(environment, CHANNEL="nightly"), capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse((self.root / "release-notes.md").exists())
+                finally:
+                    path.write_bytes(original)
+
+    def test_build_matrix_keeps_all_three_artifacts_and_runs_tests_on_both_native_architectures(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        build = source.split("  build:\n", 1)[1].split("\n  release:", 1)[0]
+        matrix = build.split("matrix:\n", 1)[1].split("    env:\n", 1)[0]
+        entries = re.findall(r"- arch: (\S+)\s+runner: (\S+)\s+host_arch: (\S+)", matrix)
+        self.assertEqual(entries, [
+            ("arm64", "macos-15", "arm64"),
+            ("x86_64", "macos-15-intel", "x86_64"),
+            ("universal", "macos-15", "arm64"),
+        ])
+        self.assertIn("runs-on: ${{ matrix.runner }}", build)
+        host_binding = re.search(r"(?m)^\s+([A-Z][A-Z0-9_]*): \$\{\{ matrix\.host_arch \}\}$", build)
+        self.assertIsNotNone(host_binding)
+        self.assertIn(f'test "$(uname -m)" = "${host_binding.group(1)}"', build)
+        self.assertRegex(build, r"if:\s*(?:\$\{\{\s*)?matrix\.arch\s*!=\s*['\"]universal['\"]")
+        self.assertIn('ARCH: ${{ matrix.arch }}', build)
+        self.assertIn('./scripts/build-dmg.sh --arch "$ARCH" --channel adhoc', build)
+        self.assertIn('name: clipato-dmg-${{ matrix.arch }}', build)
+        release = source.split("\n  release:", 1)[1]
+        self.assertIn("pattern: clipato-dmg-*", release)
+        self.assertIn("merge-multiple: true", release)
+
+    def test_only_version_tags_and_manual_runs_can_trigger_the_workflow(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        triggers = source.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertRegex(triggers, r"push:\s+tags:\s*\['v\*'\]")
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotRegex(triggers, r"(?m)^\s*(pull_request|schedule|branches):")
 
 
 if __name__ == "__main__":

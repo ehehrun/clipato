@@ -22,6 +22,20 @@ struct ImageProcessingView: View {
                 }.id(tool)
             case .processing(let tool):
                 BatchExportView(model: model, mode: .files, embedded: true).id(tool)
+            case .gifSelection:
+                VaultImagePickerView(library: library, selected: $model.selected,
+                                     allowsMultipleSelection: false, gifOnly: true,
+                                     onCancel: { model.selectImageProcessingSource(.gifCompression) }) { images in
+                    model.prepareGIFCompression(images[0])
+                }
+            case .gifCompression:
+                if let compression = model.gifCompression {
+                    GIFCompressionView(compression: compression, isActive: model.section == .imageProcessing,
+                                       onSave: { model.saveCompressedGIF(at: $0, sourceURL: compression.sourceURL) },
+                                       onClose: model.returnToImageProcessingInput)
+                        .id(ObjectIdentifier(compression))
+                        .disabled(model.isExporting)
+                }
             case .renameSelection:
                 VaultImagePickerView(library: library, selected: $model.selected,
                                      allowsMultipleSelection: true, minimumSelectionCount: 2,
@@ -33,14 +47,20 @@ struct ImageProcessingView: View {
                     .id(model.batchRenameAssets).id(model.externalRenameURLs)
             case .scanSelection:
                 VaultImagePickerView(library: library, selected: $model.selected,
-                                     allowsMultipleSelection: true, minimumSelectionCount: 2,
+                                     allowsMultipleSelection: true, minimumSelectionCount: model.scanMode.minimumSelectionCount,
                                      onCancel: { model.selectImageProcessingSource(.scan(model.scanMode)) }) { images in
                     model.prepareAssetScan(images.map { .image($0.id) }, mode: model.scanMode)
                 }
             case .scanResults:
-                AssetScanView(model: model, library: library, mode: model.scanMode,
-                              assets: model.scanAssets, externalURLs: model.externalScanURLs)
-                    .id(model.scanMode).id(model.scanAssets)
+                if model.scanMode == .barcodes {
+                    BarcodeFilterView(model: model, library: library,
+                                      assets: model.scanAssets, externalURLs: model.externalScanURLs)
+                        .id(model.scanAssets).id(model.externalScanURLs)
+                } else {
+                    AssetScanView(model: model, library: library, mode: model.scanMode,
+                                  assets: model.scanAssets, externalURLs: model.externalScanURLs)
+                        .id(model.scanMode).id(model.scanAssets)
+                }
             case nil:
                 overview
             }
@@ -54,10 +74,12 @@ struct ImageProcessingView: View {
     private func sourceSelection(for capability: ImageProcessingCapability) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text(L("选择图片来源")).consoleFont(16, weight: .semibold)
+                Text(capability == .gifCompression ? L("选择 GIF 或视频") : L("选择图片来源"))
+                    .consoleFont(16, weight: .semibold)
                 LazyVGrid(columns: columns, spacing: 14) {
-                    capabilityCard(title: L("外部图片"), symbol: "folder",
-                                   detail: L("从文件选择图片，不会自动导入保管箱。")) {
+                    capabilityCard(title: capability == .gifCompression ? L("外部 GIF 或视频") : L("外部图片"), symbol: "folder",
+                                   detail: capability == .gifCompression ? L("选择 GIF、MOV 或 MP4，设置尺寸、画质与目标体积。")
+                                    : L("从文件选择图片，不会自动导入保管箱。")) {
                         model.chooseExternalImageProcessing(capability)
                     }
                     .accessibilityIdentifier("processing-source-files")
@@ -81,6 +103,11 @@ struct ImageProcessingView: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     toolCard(.compress, symbol: "arrow.down.right.and.arrow.up.left",
                              detail: L("压缩到目标体积，尽量保留画质。"))
+                    capabilityCard(title: L("GIF 压缩 / 视频转 GIF"), symbol: "livephoto",
+                                   detail: L("设置尺寸、色数与目标体积，支持截取视频片段并预览实际结果。")) {
+                        model.selectImageProcessingSource(.gifCompression)
+                    }
+                    .accessibilityIdentifier("processing-gif-compression-entry")
                     toolCard(.resize, symbol: "arrow.up.left.and.arrow.down.right",
                              detail: L("批量输出指定尺寸，支持裁剪和补白。"))
                     toolCard(.convert, symbol: "arrow.triangle.2.circlepath",
@@ -92,6 +119,11 @@ struct ImageProcessingView: View {
                                    action: model.selectBatchRename)
                         .disabled(model.recordingBusy)
                         .accessibilityIdentifier("processing-rename-entry")
+                    capabilityCard(title: AssetScanMode.barcodes.title, symbol: "barcode.viewfinder",
+                                   detail: L("找出含有二维码或条形码的图片。")) {
+                        model.selectAssetScan(.barcodes)
+                    }
+                    .accessibilityIdentifier("processing-barcode-filter-entry")
                 }
                 organization
             }

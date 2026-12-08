@@ -3,7 +3,7 @@ import XCTest
 @testable import Clipato
 
 final class SavePanelDirectoryTests: XCTestCase {
-    func testNoDirectoryIsChosenUntilTheUserConfirmsASaveDestination() throws {
+    func testNoDirectoryIsChosenBeforeNavigationOrSaving() throws {
         let (_, defaults) = try makeDefaults()
         XCTAssertNil(SavePanelDirectory.lastDirectory(defaults: defaults))
     }

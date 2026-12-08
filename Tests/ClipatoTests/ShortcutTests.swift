@@ -15,6 +15,7 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(manager.bindings[.fixedCapture]?.displayName, "F4")
         XCTAssertEqual(manager.bindings[.togglePinnedMousePassthrough]?.displayName, "F5")
         XCTAssertNil(manager.bindings[.captureDisplay])
+        XCTAssertNil(manager.bindings[.pauseRecording])
         XCTAssertTrue(manager.isEnabled)
         XCTAssertTrue(manager.errors.isEmpty)
         XCTAssertNil(defaults.data(forKey: "FrameVault.shortcuts"))
@@ -109,6 +110,24 @@ final class ShortcutTests: XCTestCase {
         let restarted = ShortcutManager(defaults: defaults)
         XCTAssertNil(restarted.bindings[.togglePinnedMousePassthrough])
         XCTAssertEqual(restarted.bindings, previous.filter { $0.key != .togglePinnedMousePassthrough })
+    }
+
+    func testPauseRecordingCanBeAssignedWithoutChangingExistingBindingsAndRestoresToUnbound() throws {
+        let defaults = isolatedDefaults()
+        let manager = ShortcutManager(defaults: defaults)
+        let original = manager.bindings
+        let shortcut = try GlobalShortcut(keyCode: UInt32(kVK_F16), modifiers: UInt32(controlKey))
+
+        try manager.setShortcut(shortcut, for: .pauseRecording)
+
+        let reopened = ShortcutManager(defaults: defaults)
+        XCTAssertEqual(reopened.bindings[.pauseRecording], shortcut)
+        XCTAssertEqual(reopened.bindings.filter { $0.key != .pauseRecording }, original)
+        XCTAssertThrowsError(try reopened.setShortcut(shortcut, for: .toggleGIFRecording))
+        XCTAssertEqual(ShortcutManager(defaults: defaults).bindings, reopened.bindings)
+        try reopened.restoreDefaults()
+        XCTAssertNil(reopened.bindings[.pauseRecording])
+        XCTAssertEqual(reopened.bindings, original)
     }
 
     func testMalformedAndDuplicateStoredBindingsAreReportedWithoutDefaults() throws {

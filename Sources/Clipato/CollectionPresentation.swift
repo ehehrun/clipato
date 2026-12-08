@@ -25,10 +25,8 @@ struct CollectionFilterPicker: View {
                 Text(filter.title).tag(filter)
             }
         }
-        .pickerStyle(.segmented)
+        .consoleSegmentedPicker()
         .labelsHidden()
-        .controlSize(.small)
-        .consoleFont(11)
         .frame(minWidth: 126 * max(1, fontScale))
         .fixedSize(horizontal: true, vertical: false)
         .focusEffectDisabled()

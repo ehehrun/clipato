@@ -31,8 +31,13 @@ struct VaultSelection {
             if result.contains(id) { result.remove(id) }
             else { result.insert(id) }
         } else {
-            anchor = id
-            result = [id]
+            if result.count == 1, result.contains(id) {
+                anchor = nil
+                result = []
+            } else {
+                anchor = id
+                result = [id]
+            }
         }
         return result
     }

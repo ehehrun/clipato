@@ -39,7 +39,7 @@ Screenshots, recordings, and media are stored locally. Clipato stays in the menu
 
 ## Quick start
 
-Choose the DMG for your Mac: **`arm64` for Apple Silicon (M-series chips)** or **`x86_64` for Intel**. Check **Apple menu → About This Mac** if you are unsure. Both versions require **macOS 14 or later**.
+GitHub Releases provide **arm64, x86_64, and Universal** DMGs: choose `arm64` for Apple Silicon (M-series chips), `x86_64` for Intel, or **Universal for either chip**. All require **macOS 14 or later**. Local builds default to Universal and can explicitly target either architecture alone.
 
 Copy the complete `Clipato.app` from the DMG to any local folder to run it; `Applications` is a convenient installation shortcut. After moving the app, reopen it from the new location, reinstall its Skill, and update any existing external MCP or CLI paths.
 
@@ -63,9 +63,19 @@ macOS may call the permission page **Screen & System Audio Recording**; this is 
 
 If your Mac uses the function keys for brightness or volume, try holding `Fn` / `🌐`, or assign a different shortcut in Clipato's **Keyboard Shortcuts** settings.
 
+**Start / Stop Area Recording**, **Capture Current Display**, and **Pause / Resume Recording** have no default keys. Assign them in Keyboard Shortcuts. Pause / Resume works with MP4, keyframe, and GIF recording.
+
 Clipato continues running in the menu bar after you close the Console. To quit completely, choose **Quit Clipato** from the menu.
 
+Customize the menu under **System Settings → Menu Bar Menu**. Check the commands you want to show, then drag their handles or use the up/down buttons to reorder them. A full-row placeholder opens at the drop position and neighboring commands move aside, including at either end. Releasing saves the order; cancelling restores it. The editor displays the menu's current titles, shortcuts, checkmarks, and separators. **Console** and **Quit Clipato** remain visible and can be moved. Changes apply immediately and persist after restarting; hiding a command does not disable its keyboard shortcut. Use **Restore Defaults** to restore the original menu.
+
 ## Screenshots and pinned images
+
+### Compress a GIF
+
+Right-click one GIF in the Vault or a collection and choose **Compress GIF…**, or open **Image Processing → GIF Compression** to choose an external or saved GIF. Defaults are a 960 px longest edge and a 15 fps target; smaller images and slower animations are not enlarged or given extra frames.
+
+Changing a setting generates an animated preview. Switch between the original and result to compare actual file size, dimensions, frame count, and size reduction. If the file does not shrink, reduce the dimensions or frame rate. **Save Compressed Copy…** saves the exact preview and remembers your last save folder. The original GIF stays intact. Switching pages cancels preview generation and stops playback.
 
 ### Capture your screen
 
@@ -73,7 +83,9 @@ Clipato continues running in the menu bar after you close the Console. To quit c
 2. Before selecting an area, use the pixel magnifier and color value beside the pointer. Press `C` to copy the value or `Tab` to switch between HEX, RGB, and HSL. After copying, continue selecting an area or press `Esc` to exit.
 3. Hover over a fully visible window to highlight its border, then click to select the whole window. You can also drag to create a free selection, including when a window is highlighted. Partly covered windows and windows spanning displays use manual selection. Selecting an area hides the color information. After releasing the mouse, drag inside the selection to move it, or drag an edge handle to resize it.
 4. Add annotations with the floating toolbar, or finish the screenshot directly.
-5. Copy, save, or pin the image. When you are not entering text, press `Enter` to finish and copy, or `Esc` to cancel.
+5. Copy, save, or pin the image. When you are not entering text, press `Enter` or `⌘C` to finish and copy. If an annotation is selected, `Esc` first deselects it; press again to exit the capture.
+
+After selecting an area, use the arrow keys to move it by 1 pt, or hold `Shift` to move by 10 pt. Expand the capture-key reference in Keyboard Shortcuts to see the fixed keys available while selecting or annotating. These keys remain available when global shortcuts are disabled.
 
 Click **Recognize QR Code** in the screenshot toolbar to copy the text from QR codes inside the selection. Multiple results are copied on separate lines. The selection closes after copying succeeds; if no QR code is found, adjust it and try again. Recognition happens on your Mac and does not open links or save a screenshot.
 
@@ -88,7 +100,7 @@ Each capture is limited to one display. To capture another display, move the poi
 ### Add annotations
 
 - **Rectangles, arrows, and freehand drawing**: highlight areas, indicate directions, or draw freely.
-- **Text (T)**: click the image to enter text and adjust its color and size. `Enter` adds a line break; `⌘Enter` finishes text entry. You can then drag the text or double-click it to edit again.
+- **Text**: click the image to enter text and adjust its color and size. `Enter` adds a line break; `⌘Enter` finishes text entry. You can then drag the text or double-click it to edit again.
 - **Mosaic**: cover a rectangular area or paint over it, with adjustable pixel and brush sizes.
 - **Edit annotations**: select text or a shape and press `Delete` to remove it. Use `⌘Z` to undo and `⇧⌘Z` to redo. Adjust mosaic strokes with undo and redo.
 
@@ -200,7 +212,7 @@ The Vault and Recordings also offer an **All / Unfiled** filter. Unfiled shows m
 
 | Action | Result |
 | --- | --- |
-| Click | Select one item |
+| Click | Select one item; click the only selected item again to deselect it |
 | `⌘` + click | Add or remove an item from the selection |
 | `⇧` + click | Select a range from the selection anchor to the clicked item in the current sort order |
 | `⌘A` | Select all items in the current filtered view; inside a text field, select its text instead |
@@ -268,6 +280,18 @@ Set the **prefix, starting number, increment, and number of digits**. Compare th
 
 For example, naming JPG images with the prefix `Trip_`, a starting number of `1`, and `3` digits produces names such as `Trip_001.jpg` and `Trip_002.jpg`.
 
+### QR codes and barcodes
+
+Open **Image Processing → QR Code / Barcode Filter** and select one or more **External Images** or **Screenshot Vault** images. Detection runs locally, one image at a time, and shows only matching images. Preview a result, reveal its file in Finder, or choose **View Contents**. Animated images use only their first frame.
+
+Missing, damaged, or oversized images are listed separately with their filenames and failure reasons while the remaining images continue scanning. Failed files are not treated as having no codes, and their files and index records are unchanged. Valid matches can still be returned to the vault.
+
+For vault images, choose **Show and Select in Vault** to return to the library with only matching images shown and selected. Continue with the usual export, Trash, tag, and collection actions. Choose **Clear Filter** to restore the list.
+
+The vault toolbar's overlapping-squares **Image Scanning and Recognition** menu also contains a **QR Code / Barcode Recognition** submenu. Recognition, export, and batch image processing use the selected images when a selection exists. With no selection, they use the current filtered list after confirming its scope and count. Duplicate and similarity detection follow the same rule. Moving files to Trash still requires an explicit selection and confirmation.
+
+You can also right-click a single image in the vault or a collection and choose **View QR Code / Barcode Contents**. The dialog groups multiple codes by QR code or barcode and lets you copy each original text value. URLs are displayed as text and are not opened automatically.
+
 ### Find duplicate files and similar images
 
 Open **Image Processing → Find Duplicates and Similar Images**, then choose a detection method and image source. To check complete videos, first select at least two complete videos in Recordings or a collection, then open the **Find Duplicates and Similar Images** menu at the top, marked by overlapping squares, and choose **Find Duplicate Files**.
@@ -293,13 +317,15 @@ PNG output is lossless. For JPEG and PDF, `100%` means the highest encoding qual
 
 For WebP, use **Image Processing → Convert Format**. Separate image exports do not directly overwrite files with the same name. For single-file exports such as PDF, ZIP, MP4, and GIF, confirm replacement in the system save dialog if you choose an existing file.
 
-Saving screenshots or collages and exporting images or recordings share the last confirmed save folder, including after restarting Clipato. Saving a file remembers its parent folder; exporting to a directory remembers the selected directory. Cancelling the dialog leaves this preference unchanged.
+Screenshots, collages, GIFs, image and recording exports, Skill exports, and storage-location selection share the latest output folder. Importing, choosing image-processing sources, and adding images share a separate input folder. Both persist across restarts. Browsing to a new folder remembers it even when you cancel. Confirming a directory remembers that folder; saving a file remembers its parent. Reauthorizing storage always opens the specific original directory that needs permission.
 
 ## Settings and data management
 
 ### Language, appearance, and shortcuts
 
 Under **Language & Appearance**, choose system, light, or dark appearance, select a color scheme, and adjust the Console font size. The interface language follows the system by default and supports English, Simplified Chinese, Traditional Chinese, Japanese, Korean, and Tibetan.
+
+Menus, image-processing errors, source labels and searches, default export filenames, and keyframe players use the current language. The bundled offline privacy notice is also available in all six languages, with a language selector in its window. Existing media fields, filenames, and user-defined naming rules remain unchanged.
 
 In **Keyboard Shortcuts**, click a shortcut field and press the new key combination. You can clear a binding or restore defaults. Choose **Disable Shortcuts** from the menu to temporarily disable global shortcuts while keeping their settings.
 
@@ -308,6 +334,10 @@ In **Keyboard Shortcuts**, click a shortcut field and press the new key combinat
 - **System Settings → Save Locations**: choose separate locations for screenshots and images, and for recordings. New locations apply to future content; existing files are not moved automatically.
 - **System Settings → Storage Management**: set a shared limit for images and recordings. Storage is unlimited by default. Click **Save Settings** after making changes.
 - **Storage ring at the bottom of the sidebar**: inspect space used by images, recordings, caches, and access logs. Logs count toward total disk usage, but not toward the image and recording storage limit.
+
+Open warning details from the icon on the storage card. The top-right **×** only closes the dialog. **Ignore Storage Warning Only** clears the current capacity error and saves its ignored state locally without changing image records.
+
+An externally moved or renamed file can leave its old path in the index. **Ignore and Remove Stale Entries**, available in storage warnings and barcode failure details, confirms the count and rechecks each file before removing only confirmed-missing image records, collection memberships, and recent-history references. Files on disk are retained. Unavailable directories, permission errors, and existing damaged files keep their records. Removed entries no longer take part in later storage, barcode, or vault operations; no stored fields are rewritten and no replacement filename is guessed.
 
 Automatic cleanup is off by default. When enabled, it moves only the oldest eligible images to Trash; **recordings are not deleted automatically**. By default, collected images, color-tagged images, and images from the last 7 days are protected.
 

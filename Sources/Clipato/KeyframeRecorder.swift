@@ -589,11 +589,25 @@ final class KeyframeWriter: NSObject, RecordingWriter, @unchecked Sendable {
         }
     }
 
-    private func playerHTML(manifestJSON: String) -> String {
-        """
+    private func playerHTML(manifestJSON: String) throws -> String {
+        let labels = [
+            "播放": L("播放"),
+            "暂停": L("暂停"),
+            "上一帧": L("上一帧"),
+            "下一帧": L("下一帧"),
+            "关键帧回放": L("关键帧回放"),
+            "录屏关键帧": L("录屏关键帧"),
+            "回放时间": L("回放时间"),
+            "空格：播放 / 暂停 · ← →：逐帧": L("空格：播放 / 暂停 · ← →：逐帧"),
+            "图片无法读取，请保持 frames 文件夹与 player.html 在同一目录。": L("图片无法读取，请保持 frames 文件夹与 player.html 在同一目录。")
+        ]
+        let labelsJSON = String(decoding: try JSONEncoder().encode(labels), as: UTF8.self)
+            .replacingOccurrences(of: "<", with: "\\u003c")
+        let language = LanguageSettings.shared.resolvedLanguage.rawValue
+        return """
         <!doctype html>
-        <html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Clipato · 关键帧回放</title>
+        <html lang="\(language)"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Clipato</title>
         <style>
         :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#111216;color:#e8e9ee}
         *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;grid-template-rows:1fr auto}
@@ -603,27 +617,35 @@ final class KeyframeWriter: NSObject, RecordingWriter, @unchecked Sendable {
         button:focus-visible,input:focus-visible{outline:2px solid #b5bdfc}input{width:100%;accent-color:#a4afff;margin:14px 0 0}
         .muted{color:#9499a8;font-size:12px;margin-left:auto}#error{color:#fca5a5}#counter{font-variant-numeric:tabular-nums}
         </style>
-        <body><main><img id="frame" alt="录屏关键帧"></main><footer>
-        <div class="controls"><strong>Clipato</strong><button id="previous" aria-label="上一帧">←</button><button id="play">播放</button><button id="next" aria-label="下一帧">→</button>
-        <span id="counter"></span><span id="error" role="alert"></span><span class="muted">空格：播放 / 暂停 · ← →：逐帧</span></div>
-        <input id="timeline" type="range" min="0" step="0.01" value="0" aria-label="回放时间"></footer>
+        <body><main><img id="frame" alt=""></main><footer>
+        <div class="controls"><strong>Clipato</strong><button id="previous">←</button><button id="play"></button><button id="next">→</button>
+        <span id="counter"></span><span id="error" role="alert"></span><span id="shortcuts" class="muted"></span></div>
+        <input id="timeline" type="range" min="0" step="0.01" value="0"></footer>
         <script id="session" type="application/json">\(manifestJSON)</script>
+        <script id="labels" type="application/json">\(labelsJSON)</script>
         <script>
         const session=JSON.parse(document.getElementById('session').textContent);
+        const labels=JSON.parse(document.getElementById('labels').textContent);
         const image=document.getElementById('frame'),timeline=document.getElementById('timeline'),playButton=document.getElementById('play'),counter=document.getElementById('counter');
+        document.title='Clipato · '+labels['关键帧回放'];
+        image.alt=labels['录屏关键帧'];
+        document.getElementById('previous').setAttribute('aria-label',labels['上一帧']);
+        document.getElementById('next').setAttribute('aria-label',labels['下一帧']);
+        document.getElementById('shortcuts').textContent=labels['空格：播放 / 暂停 · ← →：逐帧'];
+        timeline.setAttribute('aria-label',labels['回放时间']);
         let index=0,time=0,playing=false,origin=0,animation=0;
         timeline.max=String(session.duration);
         function clock(seconds){const minutes=Math.floor(seconds/60);return String(minutes).padStart(2,'0')+':'+(seconds%60).toFixed(1).padStart(4,'0')}
         function show(){let target=0;while(target+1<session.frames.length&&session.frames[target+1].time<=time)target++;if(target!==index||!image.getAttribute('src')){index=target;image.src=session.frames[index].file}timeline.value=String(time);counter.textContent=(index+1)+' / '+session.frames.length+' · '+clock(time)+' / '+clock(session.duration)}
-        function pause(){playing=false;cancelAnimationFrame(animation);playButton.textContent='播放'}
+        function pause(){playing=false;cancelAnimationFrame(animation);playButton.textContent=labels['播放'];playButton.setAttribute('aria-label',labels['播放'])}
         function tick(now){if(!playing)return;time=Math.min(session.duration,(now-origin)/1000);show();if(time>=session.duration){pause();return}animation=requestAnimationFrame(tick)}
-        function toggle(){if(playing){pause();return}if(time>=session.duration)time=0;playing=true;origin=performance.now()-time*1000;playButton.textContent='暂停';animation=requestAnimationFrame(tick)}
+        function toggle(){if(playing){pause();return}if(time>=session.duration)time=0;playing=true;origin=performance.now()-time*1000;playButton.textContent=labels['暂停'];playButton.setAttribute('aria-label',labels['暂停']);animation=requestAnimationFrame(tick)}
         function step(direction){pause();const target=Math.max(0,Math.min(session.frames.length-1,index+direction));time=session.frames[target].time;show()}
         playButton.onclick=toggle;document.getElementById('previous').onclick=()=>step(-1);document.getElementById('next').onclick=()=>step(1);
         timeline.oninput=()=>{pause();time=Number(timeline.value);show()};
         document.addEventListener('keydown',event=>{if(event.code==='Space'){event.preventDefault();toggle()}else if(event.key==='ArrowLeft'){event.preventDefault();step(-1)}else if(event.key==='ArrowRight'){event.preventDefault();step(1)}});
-        image.onerror=()=>{pause();document.getElementById('error').textContent='图片无法读取，请保持 frames 文件夹与 player.html 在同一目录。'};
-        show();
+        image.onerror=()=>{pause();document.getElementById('error').textContent=labels['图片无法读取，请保持 frames 文件夹与 player.html 在同一目录。']};
+        pause();show();
         </script></body></html>
         """
     }

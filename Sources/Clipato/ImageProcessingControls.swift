@@ -101,7 +101,7 @@ struct ImageProcessingControls: View {
                 Text("JPEG").tag(ImageOutputFormat.jpeg)
                 Text("PNG").tag(ImageOutputFormat.png)
                 Text("WebP").tag(ImageOutputFormat.webp)
-            }.pickerStyle(.segmented)
+            }.consoleSegmentedPicker()
             Text(L("仅处理首帧；JPEG 将透明区域填为白色，PNG / WebP 保留透明度。"))
                 .consoleFont(11).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -206,7 +206,7 @@ struct ImageProcessingControls: View {
                     Text(L("保持比例")).tag(ImageResizeOptions.Mode.fit)
                     Text(L("白底补齐")).tag(ImageResizeOptions.Mode.pad)
                     Text(L("中心裁剪")).tag(ImageResizeOptions.Mode.crop)
-                }.pickerStyle(.segmented)
+                }.consoleSegmentedPicker()
                     .onChange(of: resizeMode) { _, mode in
                         for index in options.sizes.indices { options.sizes[index].mode = mode }
                     }

@@ -81,6 +81,30 @@ final class VaultImageFilteringTests: XCTestCase {
                                            tagFilter: .tag(.orange), collectionMembers: collectionMembers).isEmpty)
     }
 
+    @MainActor
+    func testLocalizedSourceLabelsAreSearchableWithoutChangingStoredSourceFields() {
+        let settings = LanguageSettings.shared
+        let previous = settings.language
+        let preference = UserDefaults.standard.object(forKey: "language")
+        defer {
+            settings.setLanguage(previous)
+            if let preference { UserDefaults.standard.set(preference, forKey: "language") }
+            else { UserDefaults.standard.removeObject(forKey: "language") }
+        }
+        settings.setLanguage(.english)
+        let screenshot = VaultImage(id: UUID(), filename: "one.png", createdAt: Date(), width: 10, height: 10, source: "截图")
+        let gif = VaultImage(id: UUID(), filename: "two.gif", createdAt: Date(), width: 10, height: 10, source: "GIF 录制")
+        let custom = VaultImage(id: UUID(), filename: "three.png", createdAt: Date(), width: 10, height: 10, source: "Custom source")
+        let images = [screenshot, gif, custom]
+        for (query, expected) in [("Screenshot", screenshot.id), ("GIF Recording", gif.id), ("截图", screenshot.id), ("Custom source", custom.id)] {
+            XCTAssertEqual(matchingVaultImages(images, query: query, collectionFilter: .all, tagFilter: .all,
+                                              collectionMembers: [:]).map(\.id), [expected])
+        }
+        XCTAssertEqual(screenshot.source, "截图")
+        XCTAssertEqual(gif.source, "GIF 录制")
+        XCTAssertEqual(custom.sourceTitle, custom.source)
+    }
+
     private var collectionMembers: [UUID: Set<CollectionAsset>] {
         [workCollectionID: [.image(productID), .session(receiptID)],
          referenceCollectionID: [.image(productID), .image(captureID),

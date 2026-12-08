@@ -73,7 +73,7 @@ struct RecordingView: View {
                 ScrollView(.horizontal) { filterControls.fixedSize(horizontal: true, vertical: false) }
                     .scrollIndicators(.hidden)
             }
-            .frame(height: 28 * max(1, fontScale)).padding(.horizontal, 24).padding(.vertical, 10)
+            .frame(height: 28 * max(1, fontScale)).padding(.horizontal, 16).padding(.vertical, 6)
             HStack(spacing: 12) {
                 Label(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"), systemImage: "speaker.wave.2")
                     .consoleFont(11).foregroundStyle(Palette.muted)
@@ -84,9 +84,9 @@ struct RecordingView: View {
                 .buttonStyle(.bordered).controlSize(.small)
                 .fixedSize()
                 .disabled(isRecording || model.recordingBusy || model.capturing || model.fixedCaptureRegion != nil || model.clearingLibraryData)
-                .help(L("GIF 无声音，完成后复制到剪贴板；隐私模式下不自动保存到保管箱。"))
+                .help(L("GIF 无声音；\(model.gifClipboardLimitMB) MB 以内自动复制，超过时保留在保管箱；隐私模式下不入库，超限时手动另存。"))
             }
-                .padding(.horizontal, 24).padding(.bottom, 10)
+                .padding(.horizontal, 16).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if isRecording || model.selectingRecordingRegion || model.recordingBusy || !library.recordingReadErrors.isEmpty {
@@ -104,7 +104,7 @@ struct RecordingView: View {
                                 Label(error, systemImage: "exclamationmark.triangle")
                                     .consoleFont(11).foregroundStyle(.orange)
                             }
-                        }.padding(.horizontal, 24)
+                        }.padding(.horizontal, 16)
                     }
                     if library.sessions.isEmpty && library.videos.isEmpty {
                         VStack(spacing: 8) {
@@ -159,7 +159,7 @@ struct RecordingView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.exportingSessionID != nil {
-                exportStatus.padding(.horizontal, 24).padding(.top, 16)
+                exportStatus.padding(.horizontal, 16).padding(.top, 12)
             }
         }
         .confirmationDialog(L("将选中的 \(deleting.count) 项移入系统废纸篓？"),
@@ -198,8 +198,8 @@ struct RecordingView: View {
             Button {
                 Task { await refreshRecordings() }
             } label: {
-                Image(systemName: "arrow.clockwise").consoleFont(11)
-                    .frame(width: 26 * max(1, fontScale), height: 28 * max(1, fontScale))
+                Image(systemName: "arrow.clockwise").consoleFont(12)
+                    .frame(width: 28 * max(1, fontScale), height: 28 * max(1, fontScale))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(refreshingFileInfo)
@@ -208,13 +208,16 @@ struct RecordingView: View {
             VaultDisplayModePicker(selection: $displayMode)
                 .accessibilityIdentifier("recording-display-mode")
                 .help(L("展示模式"))
-            Text(L("\(visible.count) 段")).consoleFont(11).foregroundStyle(Palette.muted).fixedSize()
+            Text(L("\(visible.count) 段")).consoleFont(12).foregroundStyle(Palette.muted).fixedSize()
                 .help(L("\(library.videos.count) 段视频 · \(library.sessions.count) 段关键帧"))
-            Button(allSelected ? L("取消") : L("全选")) {
+            Button {
                 anchor = nil
                 selected = allSelected ? [] : visible
+            } label: {
+                Text(allSelected ? L("取消") : L("全选")).consoleFont(12)
+                    .frame(height: 28 * max(1, fontScale)).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).consoleFont(11).foregroundStyle(Palette.accent).fixedSize()
+            .buttonStyle(.plain).foregroundStyle(Palette.accent).fixedSize(horizontal: true, vertical: false)
             .disabled(visible.isEmpty)
             .help(L("选择当前列表的全部录制"))
         }
@@ -258,7 +261,7 @@ struct RecordingView: View {
                     }
                 }
                 .accessibilityIdentifier("recordings-grid")
-                .padding(.horizontal, displayMode == .imagesOnly ? 12 : 24)
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -268,8 +271,8 @@ struct RecordingView: View {
             selectionActions(compact: false)
             selectionActions(compact: true)
         }
-        .padding(.horizontal, 24).padding(.vertical, 12)
-        .frame(minHeight: 54).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
         .background(Palette.background)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
@@ -405,6 +408,9 @@ struct RecordingView: View {
     }
 
     private func open(_ url: URL, session: SavedSession?) {
+        let asset = session.map { CollectionAsset.session($0.id) } ?? .video(url)
+        selected = [asset]
+        anchor = asset
         let target = session == nil ? url : url.appendingPathComponent("player.html")
         guard NSWorkspace.shared.open(target) else {
             model.errorMessage = session == nil ? L("无法打开视频，请检查系统默认视频播放器。")
@@ -578,7 +584,7 @@ struct GuideView: View {
                         Text(L("macOS 27 及以上的完整视频可选录制系统声音；关键帧和 GIF 不含声音，不采集麦克风。"))
                         shortcut(L("开始 / 停止 GIF 录制"), action: .toggleGIFRecording,
                                  detail: L("GIF 无声音，完成后复制到剪贴板；隐私模式下不自动保存到保管箱。"))
-                        shortcut(L("开始 / 停止录屏"), action: .toggleRecording, detail: L("按所选方式直接录为 MP4，或保存关键帧幻灯片。框选并调整范围后点击开始，Esc 取消选区。绿框标记录制区域，浮动条可暂停、继续或停止；也可再次按快捷键停止。暂停不计时、不保存画面。"))
+                        shortcut(L("开始 / 停止区域录屏"), action: .toggleRecording, detail: L("按所选方式直接录为 MP4，或保存关键帧幻灯片。框选并调整范围后点击开始，Esc 取消选区。绿框标记录制区域，浮动条可暂停、继续或停止；也可再次按快捷键停止。暂停不计时、不保存画面。"))
                         Text(L("在关键帧档案中点击「导出」，选择 MP4、GIF 或「导出到保管箱」。入箱时按时间顺序保存原始 PNG 并继承颜色标签，可继续多选拼图；原录制保留。MP4 和 GIF 保留实际停留时间，最长边分别为 1920 px、1280 px，只缩小较大画面；导出时可查看进度或取消。"))
                         Text(L("录屏排除 Clipato 窗口和绿色边框。关键帧用于变化较少的内容，采样间隔内的快速动画可能略过。"))
                     }

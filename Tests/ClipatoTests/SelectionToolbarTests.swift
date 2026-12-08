@@ -258,7 +258,7 @@ final class SelectionToolbarTests: XCTestCase {
             let picker: NSSegmentedControl = try control("recording-mode-picker", in: view)
             XCTAssertEqual(view.recordingMode, mode)
             XCTAssertEqual(picker.accessibilityValue() as? String, mode.toolbarTitle)
-            XCTAssertEqual(picker.controlSize, .small)
+            XCTAssertEqual(picker.controlSize, .large)
             XCTAssertEqual(picker.frame.height, 28)
             XCTAssertLessThanOrEqual(picker.frame.width, 72)
             for (index, segmentMode) in SelectionView.videoRecordingModes.enumerated() {

@@ -120,9 +120,9 @@ struct AssetTagFilterPicker: View {
                 } else {
                     Label(selection == .all ? L("标签") : L("无标签"), systemImage: "tag")
                 }
-            }.consoleFont(11).menuLabel(minimumWidth: 0, padding: 4)
+            }.consoleFont(12).menuLabel(minimumWidth: 0, padding: 4)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).fixedSize(horizontal: true, vertical: false)
         .help(L("按颜色标签筛选：\(selection.title)"))
         .accessibilityLabel(L("标签筛选"))
         .accessibilityValue(selection.title)

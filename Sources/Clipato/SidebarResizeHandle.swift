@@ -130,6 +130,8 @@ final class SidebarResizeHandleView: NSView {
             return
         }
         if protectedWindow == nil {
+            // Tracking can rebuild during a cross-display drag; never interrupt WindowServer's active grab.
+            guard isPressed || NSEvent.pressedMouseButtons & 1 == 0 else { return }
             protectedWindow = window
             previousWindowMovable = window.isMovable
             // Titlebar dragging can start in WindowServer before NSWindow dispatches mouse-down.

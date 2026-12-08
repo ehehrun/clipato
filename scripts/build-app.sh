@@ -6,7 +6,7 @@ cd "$project_dir"
 
 fail() { printf '%s\n' "Clipato build: $*" >&2; exit 1; }
 stage_only=false
-target_arch="$(uname -m)"
+target_arch=universal
 channel=development
 development_signing=false
 while [ "$#" -gt 0 ]; do
@@ -19,16 +19,17 @@ while [ "$#" -gt 0 ]; do
             ;;
         --development-signing) development_signing=true; shift ;;
         --arch)
-            [ "$#" -ge 2 ] || fail '--arch 需要 arm64 或 x86_64。'
+            [ "$#" -ge 2 ] || fail '--arch 需要 universal、arm64 或 x86_64。'
             target_arch="$2"
             shift 2
             ;;
-        *) fail '用法：build-app.sh [--stage-only] [--arch arm64|x86_64] [--channel development|direct|adhoc|app-store] [--development-signing]' ;;
+        *) fail '用法：build-app.sh [--stage-only] [--arch universal|arm64|x86_64] [--channel development|direct|adhoc|app-store] [--development-signing]' ;;
     esac
 done
 case "$target_arch" in
-    arm64|x86_64) ;;
-    *) fail "未支持的架构：$target_arch，只支持 arm64 或 x86_64。" ;;
+    universal) architectures=(arm64 x86_64) ;;
+    arm64|x86_64) architectures=("$target_arch") ;;
+    *) fail "未支持的架构：$target_arch，只支持 universal、arm64 或 x86_64。" ;;
 esac
 case "$channel" in
     development|direct|adhoc|app-store) ;;
@@ -84,15 +85,19 @@ else
     printf '%s\n' "$eligible_identities" | grep -Fqx "$signing_identity" || fail "指定或已缓存的身份不是可用的 $identity_kind 证书；请显式选择有效 SHA-1 指纹。"
 fi
 
-production_dir="$project_dir/.build/production/$target_arch"
-if [ "$channel" != development ]; then production_dir="$project_dir/.build/production/$channel/$target_arch"; fi
-export CLANG_MODULE_CACHE_PATH="$production_dir/module-cache"
-export SWIFTPM_MODULECACHE_OVERRIDE="$production_dir/module-cache"
-build_options=(--disable-sandbox --scratch-path "$production_dir" -c release --arch "$target_arch")
-if [ "$channel" = app-store ]; then build_options+=(-Xswiftc -DAPP_STORE); fi
-swift build "${build_options[@]}" --product Clipato \
-    -Xlinker -no_exported_symbols
-binary_dir="$(swift build "${build_options[@]}" --show-bin-path)"
+binary_dirs=()
+for architecture in "${architectures[@]}"; do
+    production_dir="$project_dir/.build/production/$architecture"
+    if [ "$channel" != development ]; then production_dir="$project_dir/.build/production/$channel/$architecture"; fi
+    export CLANG_MODULE_CACHE_PATH="$production_dir/module-cache"
+    export SWIFTPM_MODULECACHE_OVERRIDE="$production_dir/module-cache"
+    build_options=(--disable-sandbox --scratch-path "$production_dir" -c release --arch "$architecture")
+    if [ "$channel" = app-store ]; then build_options+=(-Xswiftc -DAPP_STORE); fi
+    swift build "${build_options[@]}" --product Clipato \
+        -Xlinker -no_exported_symbols
+    binary_dirs+=("$(swift build "${build_options[@]}" --show-bin-path)")
+done
+binary_dir="${binary_dirs[0]}"
 app_dir="$project_dir/dist/Clipato.app"
 mkdir -p "$project_dir/dist"
 stage_dir="$(mktemp -d "$project_dir/dist/.Clipato-build.XXXXXX")"
@@ -101,7 +106,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 stage_app="$stage_dir/Clipato.app"
 mkdir -p "$stage_app/Contents/MacOS" "$stage_app/Contents/Resources"
-cp "$binary_dir/Clipato" "$stage_app/Contents/MacOS/Clipato"
+if [ "$target_arch" = universal ]; then
+    diff -qr "$binary_dir/Clipato_Clipato.bundle" "${binary_dirs[1]}/Clipato_Clipato.bundle" || fail '两个架构的资源包不一致。'
+    lipo -create "$binary_dir/Clipato" "${binary_dirs[1]}/Clipato" -output "$stage_app/Contents/MacOS/Clipato"
+else
+    cp "$binary_dir/Clipato" "$stage_app/Contents/MacOS/Clipato"
+fi
 cp "$project_dir/Resources/Info.plist" "$stage_app/Contents/Info.plist"
 plutil -insert ClipatoDistributionChannel -string "$channel" "$stage_app/Contents/Info.plist"
 version_file="$project_dir/Sources/Clipato/Resources/Version.plist"
@@ -114,7 +124,12 @@ plutil -insert CFBundleVersion -string "$app_build" "$stage_app/Contents/Info.pl
 cp "$project_dir/Resources/AppIcon.icns" "$stage_app/Contents/Resources/AppIcon.icns"
 cp -R "$binary_dir/Clipato_Clipato.bundle" "$stage_app/Contents/Resources/Clipato_Clipato.bundle"
 if [ "$channel" = app-store ]; then
-    rm -r "$stage_app/Contents/Resources/Clipato_Clipato.bundle/Skills"
+    skill_directories=()
+    while IFS= read -r skill_directory; do skill_directories+=("$skill_directory"); done < <(
+        find "$stage_app/Contents/Resources/Clipato_Clipato.bundle" -type d -name Skills -prune
+    )
+    [ "${#skill_directories[@]}" -eq 1 ] || fail '商店资源包须且仅须包含一份 Skills 目录。'
+    rm -r "${skill_directories[0]}"
 fi
 cp "$project_dir/LICENSE" "$stage_app/Contents/Resources/LICENSE"
 cp "$project_dir/Resources/PrivacyInfo.xcprivacy" "$stage_app/Contents/Resources/PrivacyInfo.xcprivacy"
@@ -124,33 +139,43 @@ cp "$project_dir/scripts/cli-launcher.sh" "$stage_dir/clipato"
 chmod +x "$stage_dir/clipato"
 
 stage_executable="$stage_app/Contents/MacOS/Clipato"
-[ "$(lipo -archs "$stage_executable")" = "$target_arch" ] || fail '可执行文件架构与请求的架构不一致。'
-binary_uuid="$(xcrun dwarfdump --uuid "$stage_executable" | awk '{ print $2 }')"
-[ -n "$binary_uuid" ] || fail '无法读取可执行文件 UUID。'
+expected_architectures="$(printf '%s\n' "${architectures[@]}" | LC_ALL=C sort)"
+actual_architectures="$(lipo -archs "$stage_executable" | tr ' ' '\n' | LC_ALL=C sort)"
+[ "$actual_architectures" = "$expected_architectures" ] || fail '可执行文件架构与请求的架构不一致。'
+binary_uuids="$(xcrun dwarfdump --uuid "$stage_executable" | awk '{ print $2, $3 }' | LC_ALL=C sort)"
+[ -n "$binary_uuids" ] && [ "$(printf '%s\n' "$binary_uuids" | wc -l | tr -d ' ')" -eq "${#architectures[@]}" ] || fail '无法读取全部架构的可执行文件 UUID。'
 xcrun dsymutil "$stage_executable" -o "$stage_dir/Clipato.app.dSYM"
-symbol_uuid="$(xcrun dwarfdump --uuid "$stage_dir/Clipato.app.dSYM" | awk '{ print $2 }')"
-[ "$binary_uuid" = "$symbol_uuid" ] || fail 'dSYM 与可执行文件的 UUID 不匹配。'
+symbol_uuids="$(xcrun dwarfdump --uuid "$stage_dir/Clipato.app.dSYM" | awk '{ print $2, $3 }' | LC_ALL=C sort)"
+[ "$binary_uuids" = "$symbol_uuids" ] || fail 'dSYM 与可执行文件的各架构 UUID 不匹配。'
 
 xcrun strip -u -r "$stage_executable"
-stripped_uuid="$(xcrun dwarfdump --uuid "$stage_executable" | awk '{ print $2 }')"
-[ "$binary_uuid" = "$stripped_uuid" ] || fail '剥离符号后可执行文件 UUID 发生变化。'
-exports="$(xcrun nm --dyldinfo-only --defined-only --extern-only -j "$stage_executable")"
-# Some Apple linkers retain this Mach-O header marker with -no_exported_symbols.
-case "$exports" in
-    ''|'__mh_execute_header') ;;
-    *) fail $'发布可执行文件包含未预期的导出符号：\n'"$exports" ;;
-esac
-xcrun nm --no-dyldinfo -ap "$stage_executable" > "$stage_dir/symbols.txt"
-# Apple's strip retains an N_OPT marker for dSYM compatibility, without source records.
-if awk '$2 == "-" && $5 != "OPT" { found = 1 } END { exit !found }' "$stage_dir/symbols.txt"; then
-    fail '发布可执行文件仍包含调试符号。'
-fi
+stripped_uuids="$(xcrun dwarfdump --uuid "$stage_executable" | awk '{ print $2, $3 }' | LC_ALL=C sort)"
+[ "$binary_uuids" = "$stripped_uuids" ] || fail '剥离符号后可执行文件 UUID 发生变化。'
+for architecture in "${architectures[@]}"; do
+    slice="$stage_executable"
+    if [ "$target_arch" = universal ]; then
+        slice="$stage_dir/Clipato-$architecture"
+        lipo "$stage_executable" -thin "$architecture" -output "$slice"
+    fi
+    exports="$(xcrun nm --dyldinfo-only --defined-only --extern-only -j "$slice")"
+    # Some Apple linkers retain this Mach-O header marker with -no_exported_symbols.
+    case "$exports" in
+        ''|'__mh_execute_header') ;;
+        *) fail "$architecture 发布可执行文件包含未预期的导出符号："$'\n'"$exports" ;;
+    esac
+    xcrun nm --no-dyldinfo -ap "$slice" > "$stage_dir/symbols.txt"
+    # Apple's strip retains an N_OPT marker for dSYM compatibility, without source records.
+    if awk '$2 == "-" && $5 != "OPT" { found = 1 } END { exit !found }' "$stage_dir/symbols.txt"; then
+        fail "$architecture 发布可执行文件仍包含调试符号。"
+    fi
+    if [ "$target_arch" = universal ]; then rm "$slice"; fi
+done
 
 sign_options=(--force --sign "$signing_identity" --options runtime)
 if [ "$channel" = direct ]; then sign_options+=(--timestamp); fi
 if [ "$channel" = app-store ]; then sign_options+=(--entitlements "$project_dir/Resources/Clipato-AppStore.entitlements"); fi
 codesign "${sign_options[@]}" "$stage_app"
-codesign --verify --strict --verbose=2 "$stage_app"
+codesign --verify --all-architectures --strict --verbose=2 "$stage_app"
 if [ "$channel" != adhoc ]; then
     requirements="$(codesign --display -r- "$stage_app" 2>&1)"
     case "$requirements" in
@@ -177,6 +202,7 @@ elif [ "$channel" = app-store ]; then
     fail '商店预检应用缺少签名沙盒授权。'
 fi
 rm "$stage_dir/entitlements.plist"
+binary_uuid="$(printf '%s\n' "$binary_uuids" | awk '{ print $1 }' | paste -sd _ -)"
 symbol_archive="$project_dir/.build/symbols/$app_version-$app_build/$binary_uuid"
 mkdir -p "$symbol_archive"
 ditto "$stage_dir/Clipato.app.dSYM" "$symbol_archive/Clipato.app.dSYM"

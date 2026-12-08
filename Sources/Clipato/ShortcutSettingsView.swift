@@ -23,10 +23,55 @@ struct ShortcutSettingsView: View {
                     .consoleFont(10).foregroundStyle(Palette.muted)
             }.padding(.vertical, 10)
             ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(ShortcutAction.allCases) { action in
-                        ShortcutSettingRow(shortcuts: shortcuts, action: action)
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(spacing: 8) {
+                        ForEach(ShortcutAction.allCases) { action in
+                            ShortcutSettingRow(shortcuts: shortcuts, action: action)
+                        }
                     }
+                    DisclosureGroup(L("截图与录制选区内按键")) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(L("以下为固定按键，不受全局快捷键开关影响；文字输入时使用编辑器按键。"))
+                                .foregroundStyle(Palette.muted)
+                            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
+                                GridRow {
+                                    Text(verbatim: "C / Tab")
+                                    Text(L("截图框选前：复制色值 / 切换格式"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "↑ ↓ ← →")
+                                    Text(L("移动选区 1 pt；按住 Shift 每次 10 pt"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "Enter / ⌘C")
+                                    Text(L("完成截图并复制（录制选区使用 Enter 确认）"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "⌘Z / ⇧⌘Z")
+                                    Text(L("撤销 / 重做标注"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "Delete")
+                                    Text(L("删除选中的标注"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "Esc")
+                                    Text(L("取消当前标注选择，再按一次退出选区"))
+                                }
+                                GridRow {
+                                    Text(verbatim: "Enter / ⌘Enter")
+                                    Text(L("文字输入：换行 / 完成输入"))
+                                }
+                            }
+                            Text(L("文字输入时，Esc 先取消输入法组字，再取消当前文字。"))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        .consoleFont(11)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                    }
+                    .consoleFont(12, weight: .medium)
+                    .disclosureGroupStyle(FullRowDisclosureGroupStyle())
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -102,10 +147,10 @@ private struct ShortcutSettingRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        if !shortcuts.isEnabled {
-            Text(L("已暂停")).foregroundStyle(Palette.muted)
-        } else if shortcuts.recordingAction == action {
+        if shortcuts.recordingAction == action {
             Label(L("录入中"), systemImage: "keyboard").foregroundStyle(Palette.accent)
+        } else if !shortcuts.isEnabled {
+            Text(L("已暂停")).foregroundStyle(Palette.muted)
         } else if shortcuts.recordingAction != nil {
             Text(L("录入暂停")).foregroundStyle(Palette.muted)
         } else if inputError != nil || shortcuts.errors[action] != nil {

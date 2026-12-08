@@ -8,6 +8,20 @@ enum VaultDisplayMode: String {
     var symbol: String { self == .standard ? "rectangle.grid.2x2" : "square.grid.2x2" }
 }
 
+private enum VaultBatchAction {
+    case export(BatchExportMode), process(ImageTool), rename
+
+    var title: String {
+        switch self {
+        case .export(.files): return L("导出图片 / PDF")
+        case .export(.zip): return L("导出 ZIP 压缩包")
+        case .export(.video): return L("导出 MP4 / GIF")
+        case .process(let tool): return tool.title
+        case .rename: return L("批量命名")
+        }
+    }
+}
+
 struct VaultView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: LibraryStore
@@ -24,6 +38,8 @@ struct VaultView: View {
     @State private var refreshingFileInfo = false
     @State private var recentlySelectedID: UUID?
     @State private var previewedID: UUID?
+    @State private var barcodeImage: VaultImage?
+    @State private var pendingAction: (action: VaultBatchAction, images: [VaultImage])?
     private var columns: [GridItem] {
         let scale = max(1, fontScale)
         if displayMode == .imagesOnly {
@@ -34,7 +50,8 @@ struct VaultView: View {
 
     private func updateVisibleItems() {
         let matching = matchingVaultImages(library.images, query: model.query, collectionFilter: collectionFilter,
-                                          tagFilter: tagFilter, collectionMembers: library.collectionMembers)
+                                          tagFilter: tagFilter, collectionMembers: library.collectionMembers,
+                                          barcodeFilterIDs: model.vaultBarcodeFilterIDs)
         visibleItems = sortOrder.sorted(matching, date: { $0.createdAt }, size: { fileInfo[library.imageURL($0)]?.byteCount }, name: { $0.filename })
         let visibleSelection = model.selected.intersection(visibleItems.map(\.id))
         if visibleSelection != model.selected { model.selected = visibleSelection }
@@ -50,7 +67,21 @@ struct VaultView: View {
                     filterControls.fixedSize(horizontal: true, vertical: false)
                 }.scrollIndicators(.hidden)
             }.frame(height: 28 * max(1, fontScale))
-                .padding(.horizontal, 24).padding(.vertical, 10)
+                .padding(.horizontal, 16).padding(.vertical, 6)
+            if model.vaultBarcodeFilterIDs != nil {
+                HStack(spacing: 8) {
+                    Label(L("含码图片筛选"), systemImage: "barcode.viewfinder")
+                        .consoleFont(11, weight: .medium).foregroundStyle(Palette.accent)
+                    Spacer(minLength: 8)
+                    Button(action: model.clearVaultBarcodeFilter) {
+                        Text(L("清除筛选")).consoleFont(11)
+                            .frame(height: 28 * max(1, fontScale)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 2)
+                .background(Palette.accent.opacity(0.06))
+            }
             if library.images.isEmpty {
                 emptyState
             } else if items.isEmpty {
@@ -82,6 +113,14 @@ struct VaultView: View {
                                     let contextItems = multiple ? items.filter { model.selected.contains($0.id) } : [item]
                                     if !multiple {
                                         Button(L("预览")) { previewImage(item.id) }
+                                        Button(L("查看二维码/条形码内容")) {
+                                            previewedID = nil
+                                            barcodeImage = item
+                                        }
+                                        if item.filename.lowercased().hasSuffix(".gif") {
+                                            Button(L("压缩 GIF…")) { model.prepareGIFCompression(item) }
+                                                .disabled(model.imageProcessingNavigationBlocked)
+                                        }
                                         Button(L("编辑标注")) { model.edit(item) }
                                         Button(L("宫格切图…")) { model.prepareImageExport([item], mode: .files, tool: .grid) }
                                             .disabled(model.isExporting)
@@ -113,7 +152,7 @@ struct VaultView: View {
                                 .anchorPreference(key: VaultCardBounds.self, value: .bounds) { [item.id: $0] }
                             }
                         }
-                        .padding(.horizontal, displayMode == .imagesOnly ? 12 : 24)
+                        .padding(.horizontal, 16)
                         .padding(.bottom, displayMode == .imagesOnly ? 12 : 20)
                         .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
                         .overlayPreferenceValue(VaultCardBounds.self) { anchors in
@@ -129,6 +168,9 @@ struct VaultView: View {
             selectionBar
         }
         .background(SystemImagePreview(url: previewURL, urls: visibleItems.map(library.imageURL)))
+        .sheet(item: $barcodeImage) { image in
+            BarcodeContentsView(url: library.imageURL(image), onClose: { barcodeImage = nil })
+        }
         .confirmationDialog(L("将选中的 \(model.selected.count) 张图片移入系统废纸篓？"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(L("移入废纸篓"), role: .destructive) { model.deleteSelected() }
         } message: {
@@ -141,6 +183,13 @@ struct VaultView: View {
                 Text(L("原文件将移入系统废纸篓。"))
             }
         }
+        .confirmationDialog(L("确认操作范围"), isPresented: Binding(get: { pendingAction != nil }, set: {
+            if !$0 { pendingAction = nil }
+        }), titleVisibility: .visible, presenting: pendingAction) { request in
+            Button(request.action.title) { perform(request.action, images: request.images) }
+        } message: { request in
+            Text(L("未选择图片，将对当前筛选列表中的 \(request.images.count) 张图片执行此操作。"))
+        }
         .onReceive(NotificationCenter.default.publisher(for: .clipatoSelectAllVisibleAssets, object: model)) { _ in
             selection.anchor = nil
             model.selected = Set(visibleItems.map(\.id))
@@ -150,7 +199,15 @@ struct VaultView: View {
                                                     preferredID: recentlySelectedID) else { return }
             previewedID = previewedID == id ? nil : id
         }
-        .onAppear(perform: updateVisibleItems)
+        .onAppear {
+            if model.vaultBarcodeFilterIDs != nil {
+                tagFilter = .all
+                collectionFilter = .all
+            }
+            updateVisibleItems()
+        }
+        .onChange(of: model.vaultBarcodeFilterIDs) { _, _ in updateVisibleItems() }
+        .onChange(of: LanguageSettings.shared.resolvedLanguage) { _, _ in updateVisibleItems() }
         .onChange(of: model.query) { _, _ in updateVisibleItems() }
         .onChange(of: tagFilter) { _, _ in updateVisibleItems() }
         .onChange(of: sortOrder) { _, _ in updateVisibleItems() }
@@ -205,20 +262,24 @@ struct VaultView: View {
             Button {
                 Task { await loadFileInfo(refresh: true) }
             } label: {
-                Image(systemName: "arrow.clockwise").consoleFont(11)
-                    .frame(width: 26 * max(1, fontScale), height: 28 * max(1, fontScale))
+                Image(systemName: "arrow.clockwise").consoleFont(12)
+                    .frame(width: 28 * max(1, fontScale), height: 28 * max(1, fontScale))
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(refreshingFileInfo)
                 .help(L("重新读取文件大小；连接外置磁盘后可重试")).accessibilityLabel(L("刷新文件大小"))
             Spacer()
             VaultDisplayModePicker(selection: $displayMode)
-            Text(L("\(items.count) 张")).consoleFont(11).foregroundStyle(Palette.muted).fixedSize()
-            Button(allVisibleSelected ? L("取消") : L("全选")) {
+            Text(L("\(items.count) 张")).consoleFont(12).foregroundStyle(Palette.muted).fixedSize()
+            Button {
                 selection.anchor = nil
                 let ids = Set(items.map(\.id))
                 if allVisibleSelected { model.selected.subtract(ids) }
                 else { model.selected.formUnion(ids) }
-            }.buttonStyle(.plain).consoleFont(11).foregroundStyle(Palette.accent).fixedSize()
+            } label: {
+                Text(allVisibleSelected ? L("取消") : L("全选")).consoleFont(12)
+                    .frame(height: 28 * max(1, fontScale)).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Palette.accent).fixedSize(horizontal: true, vertical: false)
                 .help(allVisibleSelected ? L("取消选择当前筛选结果") : L("选择当前筛选结果中的全部图片"))
                 .accessibilityLabel(allVisibleSelected ? L("取消选择全部图片") : L("选择全部图片"))
         }
@@ -264,12 +325,23 @@ struct VaultView: View {
         }.frame(maxWidth: .infinity)
     }
 
-    private func prepareExport(_ mode: BatchExportMode) {
-        model.prepareImageExport(visibleItems.filter { model.selected.contains($0.id) }, mode: mode)
+    private var operationImages: [VaultImage] {
+        model.selected.isEmpty ? visibleItems : visibleItems.filter { model.selected.contains($0.id) }
     }
 
-    private func prepareBatchRename() {
-        model.prepareBatchRename(visibleItems.filter { model.selected.contains($0.id) }.map { .image($0.id) })
+    private func request(_ action: VaultBatchAction) {
+        let images = operationImages
+        guard !images.isEmpty else { return }
+        if model.selected.isEmpty { pendingAction = (action, images) }
+        else { perform(action, images: images) }
+    }
+
+    private func perform(_ action: VaultBatchAction, images: [VaultImage]) {
+        switch action {
+        case .export(let mode): model.prepareImageExport(images, mode: mode)
+        case .process(let tool): model.prepareImageExport(images, mode: .files, tool: tool)
+        case .rename: model.prepareBatchRename(images.map { .image($0.id) })
+        }
     }
 
     private var selectionBar: some View {
@@ -278,13 +350,14 @@ struct VaultView: View {
             selectionControls(compact: false, selectedItems: selectedItems)
             selectionControls(compact: true, selectedItems: selectedItems)
         }
-        .padding(.horizontal, 24).padding(.vertical, 12)
-        .frame(minHeight: 54).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
         .background(Palette.background)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 
     private func selectionControls(compact: Bool, selectedItems: [VaultImage]) -> some View {
+        let operationCount = operationImages.count
         return HStack(spacing: 10) {
             Text(L("已选 \(model.selected.count) 张")).consoleFont(11).foregroundStyle(Palette.muted)
                 .fixedSize().help(L("单击选择 · ⌘ 点击切换选择 · ⇧ 点击选范围 · ⌘A 全选 · 空白处拖框选中 / 反选"))
@@ -297,9 +370,6 @@ struct VaultView: View {
                     Menu(L("颜色标签")) {
                         AssetTagActions(selected: Set(selectedItems.map(\.tag))) { setTag($0, for: selectedItems) }
                     }.disabled(selectedItems.isEmpty)
-                    if selectedItems.count > 1 {
-                        Button(L("批量命名…"), action: prepareBatchRename).disabled(model.isExporting)
-                    }
                     Divider()
                     Button(role: .destructive) { confirmDelete = true } label: { Label(L("移入废纸篓"), systemImage: "trash") }
                         .disabled(model.selected.isEmpty)
@@ -321,26 +391,30 @@ struct VaultView: View {
                     Label(L("标签"), systemImage: "tag").consoleFont(12, weight: .medium)
                         .menuLabel()
                 }.menuStyle(.borderlessButton).fixedSize().disabled(selectedItems.isEmpty)
-                if selectedItems.count > 1 {
-                    Button(action: prepareBatchRename) { Label(L("批量命名"), systemImage: "pencil") }
+                if operationCount > 1 {
+                    Button { request(.rename) } label: { Label(L("批量命名"), systemImage: "pencil") }
                         .buttonStyle(QuietButtonStyle()).disabled(model.isExporting).fixedSize()
                 }
                 Button { confirmDelete = true } label: { Label(L("移入废纸篓"), systemImage: "trash") }
                     .buttonStyle(QuietButtonStyle()).disabled(model.selected.isEmpty).fixedSize()
             }
             Menu {
-                Button(L("图片 / PDF…")) { prepareExport(.files) }
-                Button(L("ZIP 压缩包…")) { prepareExport(.zip) }
-                Button("MP4 / GIF…") { prepareExport(.video) }
+                Button(L("图片 / PDF…")) { request(.export(.files)) }
+                Button(L("ZIP 压缩包…")) { request(.export(.zip)) }
+                Button("MP4 / GIF…") { request(.export(.video)) }
                 Divider()
-                Button(L("压缩体积…")) { model.prepareImageExport(selectedItems, mode: .files, tool: .compress) }
-                Button(L("调整尺寸…")) { model.prepareImageExport(selectedItems, mode: .files, tool: .resize) }
-                Button(L("转换格式…")) { model.prepareImageExport(selectedItems, mode: .files, tool: .convert) }
+                Button(L("压缩体积…")) { request(.process(.compress)) }
+                Button(L("调整尺寸…")) { request(.process(.resize)) }
+                Button(L("转换格式…")) { request(.process(.convert)) }
+                if compact, operationCount > 1 {
+                    Divider()
+                    Button(L("批量命名…")) { request(.rename) }
+                }
             } label: {
                 Label(L("导出"), systemImage: "square.and.arrow.up").consoleFont(12, weight: .medium)
                     .menuLabel()
             }.menuStyle(.borderlessButton).fixedSize()
-                .disabled(!visibleItems.contains { model.selected.contains($0.id) } || model.isExporting)
+                .disabled(operationCount == 0 || model.isExporting)
             Button { model.composeLongScreenshot() } label: { Label(L("长图拼接"), systemImage: "rectangle.portrait") }
                 .buttonStyle(QuietButtonStyle())
                 .disabled(!model.hasCollageWorkspace && (model.selected.isEmpty || model.preparingCollectionFrames || model.fixedCaptureRegion != nil || model.capturing)).fixedSize()
@@ -373,18 +447,6 @@ struct ImageCard: View {
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var sourceTitle: String {
-        switch item.source {
-        case "截图": return L("截图")
-        case "长截图": return L("长截图")
-        case "标注": return L("标注")
-        case "拼图": return L("拼图")
-        case "导入": return L("导入")
-        case "关键帧": return L("关键帧")
-        default: return item.source
-        }
-    }
-
     private var helpText: String {
         if let thumbnailError { return thumbnailError }
         let membership = collections.isEmpty ? "" : L("已加入：\(collections.map(\.name).joined(separator: "、"))\n")
@@ -396,7 +458,7 @@ struct ImageCard: View {
 
     private func selectImage() {
         // Select immediately; the second click belongs to the preview action.
-        if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount > 1 { return }
+        if preview != nil, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount > 1 { return }
         let modifiers = NSApp.currentEvent?.modifierFlags ?? []
         toggle(modifiers)
     }
@@ -425,10 +487,10 @@ struct ImageCard: View {
                     HStack(spacing: 6) {
                         Text("\(item.width) × \(item.height)").consoleFont(9, design: .monospaced)
                             .fixedSize()
-                        Text(sourceTitle).consoleFont(9).lineLimit(1)
+                        Text(item.sourceTitle).consoleFont(9).lineLimit(1)
                             .padding(.horizontal, 4).padding(.vertical, 2)
                             .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 3))
-                            .help(sourceTitle)
+                            .help(item.sourceTitle)
                         Spacer()
                         Text(fileInfo?.label ?? L("读取大小…")).consoleFont(10)
                             .fixedSize()

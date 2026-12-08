@@ -115,7 +115,7 @@ struct ImageGridControls: View {
                 Picker(L("宫格"), selection: $options.divisions) {
                     Text(L("4 宫格")).tag(2)
                     Text(L("9 宫格")).tag(3)
-                }.pickerStyle(.segmented).frame(width: 190 * max(1, fontScale))
+                }.consoleSegmentedPicker()
                 Spacer(minLength: 0)
             }
             ViewThatFits(in: .horizontal) {

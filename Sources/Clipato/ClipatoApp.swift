@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let clipatoSelectAllVisibleAssets = Notification.Name("ClipatoSelectAllVisibleAssets")
@@ -34,6 +35,7 @@ enum ClipatoApp {
 final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
     private let model: AppModel
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
     private var subscriptions = Set<AnyCancellable>()
     private var shortcutMenuItems: [ShortcutAction: NSMenuItem] = [:]
     private var pauseRecordingItem: NSMenuItem?
@@ -48,6 +50,13 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     init(model: AppModel) {
         self.model = model
         super.init()
+        model.statusMenuSettings.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in
+            guard let self, let menu = self.statusMenu else { return }
+            self.populateStatusMenu(menu)
+        }.store(in: &subscriptions)
+        model.$canPinLatestImage.receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.updateShortcutMenuItems()
+        }.store(in: &subscriptions)
     }
 
     override convenience init() {
@@ -56,6 +65,15 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
+        model.$showsDockIcon.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] visible in
+            guard let self else { return }
+            let application = NSApplication.shared
+            let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
+            guard application.activationPolicy() != policy else { return }
+            if !application.setActivationPolicy(policy) {
+                self.model.errorMessage = L("无法更改 Dock 图标显示状态。")
+            }
+        }.store(in: &subscriptions)
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.statusItem = statusItem
         statusItem.button?.image = ClipatoBrand.mark
@@ -67,6 +85,9 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             guard self.mainWindow?.isVisible != true || self.mainWindow?.isKeyWindow != true else { return }
             self.recordingToast.show(message: completion.message, displayID: completion.displayID, fileURL: completion.fileURL)
         }.store(in: &subscriptions)
+        model.$pendingPrivateGIFURL.removeDuplicates().compactMap { $0 }.receive(on: RunLoop.main)
+            .sink { [weak self] url in self?.presentPrivateGIFSave(at: url) }
+            .store(in: &subscriptions)
         model.recorder.$isRecording.combineLatest(model.recorder.$isPaused).receive(on: RunLoop.main).sink { [weak self] recording, paused in
             self?.statusItem?.button?.image = recording
                 ? NSImage(systemSymbolName: paused ? "pause.circle.fill" : "record.circle.fill", accessibilityDescription: nil)
@@ -143,6 +164,7 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             .pinLatest: { [weak model] in model?.pinLatest() },
             .toggleRecording: { [weak model] in model?.toggleRecording() },
             .toggleGIFRecording: { [weak model] in model?.toggleGIFRecording() },
+            .pauseRecording: { [weak model] in model?.toggleRecordingPause() },
             .fixedCapture: { [weak model] in model?.captureFixedRegion() },
             .togglePinnedMousePassthrough: { [weak model] in model?.screenshots.togglePinnedMousePassthrough() }
         ])
@@ -155,31 +177,68 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     @discardableResult
     func installStatusMenu() -> NSMenu {
-        shortcutMenuItems.removeAll(keepingCapacity: true)
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
-        shortcutMenuItems[.captureRegion] = add(L("截取区域"), action: #selector(captureRegion), to: menu)
-        shortcutMenuItems[.fixedCapture] = add(L("固定区域连续截图"), action: #selector(captureFixedRegion), to: menu)
-        shortcutMenuItems[.captureDisplay] = add(L("截取当前屏幕"), action: #selector(captureDisplay), to: menu)
-        shortcutMenuItems[.pinLatest] = add(L("贴出最近图片"), action: #selector(pinLatest), to: menu)
-        shortcutMenuItems[.togglePinnedMousePassthrough] = add(L("贴图鼠标穿透"), action: #selector(togglePinnedMousePassthrough), to: menu)
-        menu.addItem(.separator())
-        shortcutMenuItems[.toggleRecording] = add(L("区域录屏"), action: #selector(toggleRecording), to: menu)
-        shortcutMenuItems[.toggleGIFRecording] = add(L("录制 GIF"), action: #selector(toggleGIFRecording), to: menu)
-        pauseRecordingItem = add(L("暂停录屏"), action: #selector(toggleRecordingPause), to: menu)
-        menu.addItem(.separator())
-        add(L("快捷键设置…"), action: #selector(showShortcutSettings), to: menu)
-        disableShortcutsItem = add(L("禁用快捷键"), action: #selector(toggleShortcuts), to: menu)
-        menu.addItem(.separator())
-        add(L("清空操作历史"), action: #selector(clearOperationHistory), to: menu)
-        menu.addItem(.separator())
-        add(L("控制台"), action: #selector(showWindow), to: menu)
-        add(L("退出 Clipato"), action: #selector(quit), to: menu)
+        statusMenu = menu
+        populateStatusMenu(menu)
         statusItem?.menu = menu
+        return menu
+    }
+
+    private func populateStatusMenu(_ menu: NSMenu) {
+        shortcutMenuItems.removeAll(keepingCapacity: true)
+        pauseRecordingItem = nil
+        disableShortcutsItem = nil
+        menu.removeAllItems()
+        var previousGroup: Int?
+        for entry in model.statusMenuSettings.visibleItems {
+            if let previousGroup, previousGroup != entry.group { menu.addItem(.separator()) }
+            let item: NSMenuItem
+            switch entry {
+            case .captureRegion:
+                item = add(entry.title, action: #selector(captureRegion), to: menu)
+                shortcutMenuItems[.captureRegion] = item
+            case .fixedCapture:
+                item = add(entry.title, action: #selector(captureFixedRegion), to: menu)
+                shortcutMenuItems[.fixedCapture] = item
+            case .captureDisplay:
+                item = add(entry.title, action: #selector(captureDisplay), to: menu)
+                shortcutMenuItems[.captureDisplay] = item
+            case .pinLatest:
+                item = add(entry.title, action: #selector(pinLatest), to: menu)
+                shortcutMenuItems[.pinLatest] = item
+            case .togglePinnedMousePassthrough:
+                item = add(entry.title, action: #selector(togglePinnedMousePassthrough), to: menu)
+                shortcutMenuItems[.togglePinnedMousePassthrough] = item
+            case .toggleRecording:
+                item = add(entry.title, action: #selector(toggleRecording), to: menu)
+                shortcutMenuItems[.toggleRecording] = item
+            case .toggleGIFRecording:
+                item = add(entry.title, action: #selector(toggleGIFRecording), to: menu)
+                shortcutMenuItems[.toggleGIFRecording] = item
+            case .pauseRecording:
+                item = add(entry.title, action: #selector(toggleRecordingPause), to: menu)
+                shortcutMenuItems[.pauseRecording] = item
+                pauseRecordingItem = item
+            case .shortcutSettings:
+                item = add(entry.title, action: #selector(showShortcutSettings), to: menu)
+            case .toggleShortcuts:
+                item = add(entry.title, action: #selector(toggleShortcuts), to: menu)
+                disableShortcutsItem = item
+            case .clearOperationHistory:
+                item = add(entry.title, action: #selector(clearOperationHistory), to: menu)
+            case .console:
+                item = add(entry.title, action: #selector(showWindow), to: menu)
+            case .quit:
+                item = add(entry.title, action: #selector(quit), to: menu)
+            }
+            item.identifier = NSUserInterfaceItemIdentifier(entry.rawValue)
+            item.tag = entry.group
+            previousGroup = entry.group
+        }
         updateShortcutMenuItems()
         updateRecentImageMenuItem()
-        return menu
     }
 
     private func updateLanguage() {
@@ -196,48 +255,48 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        let entries = menu.items.compactMap { $0.identifier?.rawValue }
+        if entries != model.statusMenuSettings.visibleItems.map(\.rawValue) {
+            populateStatusMenu(menu)
+            return
+        }
         updateShortcutMenuItems()
         updateRecentImageMenuItem()
     }
 
     private func updateRecentImageMenuItem() {
-        guard !model.clearingLibraryData else {
-            shortcutMenuItems[.pinLatest]?.isEnabled = false
-            return
-        }
-        do {
-            shortcutMenuItems[.pinLatest]?.isEnabled = try model.library?.recentImage() != nil
-        } catch {
-            shortcutMenuItems[.pinLatest]?.isEnabled = false
-            model.errorMessage = error.localizedDescription
-        }
+        guard let item = shortcutMenuItems[.pinLatest] else { return }
+        model.refreshRecentImageAvailability()
+        item.isEnabled = StatusMenuEntry.pinLatest.isEnabled(in: model)
     }
 
     private func updateShortcutMenuItems() {
         for (action, item) in shortcutMenuItems {
-            let title = action == .toggleGIFRecording
-                ? (model.recorder.isRecording && model.recorder.mode == .gif ? L("停止并生成 GIF") : L("录制 GIF"))
-                : action == .toggleRecording
-                ? (model.recorder.isRecording ? L("停止并保存录屏") : (model.selectingRecordingRegion ? L("正在框选录屏区域…") : L("区域录屏")))
-                : (action == .fixedCapture && model.fixedCaptureRegion != nil ? L("固定区域再截一张") : action.title)
-            if let shortcut = model.shortcuts.bindings[action] {
-                item.title = "\(title)    \(shortcut.displayName)"
-            } else {
-                item.title = title
-            }
+            let entry = StatusMenuEntry(rawValue: action.rawValue)!
+            item.title = entry.menuTitle(for: model)
+            item.isEnabled = entry.isEnabled(in: model)
         }
-        disableShortcutsItem?.state = model.shortcuts.isEnabled ? .off : .on
-        shortcutMenuItems[.togglePinnedMousePassthrough]?.state = model.screenshots.pinnedMousePassthrough ? .on : .off
-        shortcutMenuItems[.togglePinnedMousePassthrough]?.isEnabled = model.screenshots.hasPinnedImages
-        pauseRecordingItem?.title = model.recorder.isPaused ? L("继续录屏") : L("暂停录屏")
-        pauseRecordingItem?.isHidden = !model.recorder.isRecording
-        pauseRecordingItem?.isEnabled = model.recorder.isRecording && !model.recordingBusy
-        shortcutMenuItems[.toggleRecording]?.isEnabled = !model.clearingLibraryData && !model.recordingBusy && model.fixedCaptureRegion == nil
-        shortcutMenuItems[.toggleGIFRecording]?.isEnabled = !model.clearingLibraryData && !model.recordingBusy && !model.capturing
-            && model.fixedCaptureRegion == nil && (!model.recorder.isRecording || model.recorder.mode == .gif)
-        shortcutMenuItems[.fixedCapture]?.isEnabled = model.canCaptureFixedRegion
-        for action in [ShortcutAction.captureRegion, .captureDisplay] {
-            shortcutMenuItems[action]?.isEnabled = !model.clearingLibraryData && !model.capturing && !model.recordingBusy && model.fixedCaptureRegion == nil
+        disableShortcutsItem?.state = StatusMenuEntry.toggleShortcuts.isChecked(in: model) ? .on : .off
+        shortcutMenuItems[.togglePinnedMousePassthrough]?.state = StatusMenuEntry.togglePinnedMousePassthrough.isChecked(in: model) ? .on : .off
+        pauseRecordingItem?.title = StatusMenuEntry.pauseRecording.menuTitle(for: model)
+        pauseRecordingItem?.isHidden = !StatusMenuEntry.pauseRecording.isMenuVisible(in: model)
+        pauseRecordingItem?.isEnabled = StatusMenuEntry.pauseRecording.isEnabled(in: model)
+        updateStatusMenuSeparators()
+    }
+
+    private func updateStatusMenuSeparators() {
+        guard let statusMenu else { return }
+        var previousGroup: Int?
+        var separator: NSMenuItem?
+        for item in statusMenu.items {
+            if item.isSeparatorItem {
+                item.isHidden = true
+                if previousGroup != nil, separator == nil { separator = item }
+            } else if !item.isHidden {
+                separator?.isHidden = previousGroup == item.tag
+                separator = nil
+                previousGroup = item.tag
+            }
         }
     }
 
@@ -387,6 +446,44 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if alert.runModal() == .alertFirstButtonReturn { model.openUpdateRepository() }
     }
 
+    private func presentPrivateGIFSave(at source: URL) {
+        guard model.pendingPrivateGIFURL == source else { return }
+        isPresentingError = true
+        defer { isPresentingError = false }
+        while model.pendingPrivateGIFURL == source {
+            let panel = NSSavePanel()
+            panel.title = L("GIF 超过剪贴板上限，请手动另存")
+            panel.message = L("隐私模式不会保存到保管箱。请选择另存位置；取消后将删除本次临时录制。")
+            panel.allowedContentTypes = [.gif]
+            panel.nameFieldStringValue = L("录屏") + ".gif"
+            panel.isExtensionHidden = false
+            panel.prompt = L("保存")
+            NSApp.activate(ignoringOtherApps: true)
+            guard SavePanelDirectory.runModal(panel) == .OK else {
+                do { try model.discardGIFRecording() }
+                catch { model.errorMessage = error.localizedDescription }
+                return
+            }
+            do {
+                guard let output = panel.url else { throw CocoaError(.fileWriteInvalidFileName) }
+                SavePanelDirectory.rememberFile(output)
+                try model.savePrivateGIF(to: output)
+                return
+            } catch {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = L("GIF 另存失败")
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: L("重新选择位置"))
+                alert.addButton(withTitle: L("放弃"))
+                if alert.runModal() == .alertFirstButtonReturn { continue }
+                do { try model.discardGIFRecording() }
+                catch { model.errorMessage = error.localizedDescription }
+                return
+            }
+        }
+    }
+
     @discardableResult
     private func add(_ title: String, action: Selector, to menu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -519,7 +616,8 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        false
+        if model.showsDockIcon { showConsoleWindow() }
+        return false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -538,6 +636,7 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model.clearingLibraryData { return .terminateCancel }
+        if model.pendingPrivateGIFURL != nil { return .terminateCancel }
         if model.capturing || (model.recordingBusy && !model.selectingRecordingRegion) { return .terminateCancel }
         if model.fixedCaptureRegion != nil {
             model.cancelFixedCapture()
@@ -548,6 +647,7 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             window.close()
         }
         guard model.selectingRecordingRegion || model.recorder.isRecording || model.isExporting
+                || model.hasPendingGIFCompression
                 || model.library?.hasPendingStorageWork == true else { return .terminateNow }
         if model.recorder.isRecording { model.recordingBusy = true }
         Task {
@@ -555,6 +655,11 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             await model.cancelExportAndWait()
             do {
                 if model.recorder.isRecording { try await model.stopRecording() }
+                if model.pendingPrivateGIFURL != nil {
+                    model.recordingBusy = false
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
                 await model.library?.cancelStorageWorkAndWait()
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {

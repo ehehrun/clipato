@@ -1,8 +1,8 @@
 Clipato Privacy Notice
 
-Release draft · Reviewed against the current code on October 23, 2026
+Last updated: December 2, 2026
 
-This notice is available inside the app without an internet connection. It is a release preparation draft, not a published privacy-policy URL. Before public release, the operator and privacy contact must be identified, update-host access-log practices must be verified, and the final notice must be published at a public HTTPS address. App Store privacy answers must be checked against the final release and its services.
+This notice is bundled with Clipato and can be read inside the app without an internet connection or opening an external webpage. It describes the data handled by the current version, where that data is stored, and the controls available to you.
 
 1. Screen content and local processing
 
@@ -14,9 +14,11 @@ The app processes images, keyframes, videos, thumbnails, duplicate and similar-i
 
 2. Saved files, history, and clipboard
 
-Screenshots normally enter the local vault. Recordings, exports, collections, names, tags, media metadata, thumbnails, and recent pinned-image history are stored locally. You may choose other save locations. The existing default vault keeps its legacy FrameVault folder name for compatibility; this does not send data to a separate service.
+Screenshots and completed GIF recordings normally enter the local vault. Completed GIF recordings are also copied to the clipboard. Section 6 describes the behavior in Privacy Mode. Recordings, exports, collections, names, tags, media metadata, thumbnails, and recent pinned-image history are stored locally. You may choose other save locations. The existing default vault keeps its legacy FrameVault folder name for compatibility; this does not send data to a separate service.
 
-Copying an image, color value, command, or configuration writes it to the macOS clipboard when you request that action. Other apps, clipboard managers, and system clipboard features may access or retain clipboard contents under their own settings. Clipato does not clear those other copies.
+Preferences such as language, keyboard shortcuts, appearance, recording options, automation permission switches, and the last save directory are stored locally.
+
+Copying an image, color value, recognized content, command, or configuration writes it to the macOS clipboard when you request that action. Other apps, clipboard managers, and system clipboard features may access or retain clipboard contents under their own settings. Clipato does not clear those other copies.
 
 Media and logs are ordinary local files; Clipato does not separately encrypt them. File permissions and the Mac's storage protections apply. Files exported to shared folders, synchronized locations, or backups follow those locations' own access and retention rules.
 
@@ -40,13 +42,17 @@ The access-log location is shown under AI Terminal → Access Log. Vault cleanup
 
 5. Update checks and network requests
 
-When you choose Check for Updates, the independent distribution reads public version tags from the Clipato repository through the GitHub HTTPS API. The request has no body and includes no screenshots, vault contents, access logs, device identifier, custom user identifier, or authentication token. The update connection does not use a cookie store, credential store, or response cache. GitHub can still see the source IP address and ordinary HTTPS request metadata; its applicable data practices must be reviewed before this notice is finalized.
+When you choose Check for Updates, the independent distribution reads public version tags from the Clipato repository through the GitHub HTTPS API. The request has no body and includes no screenshots, vault contents, access logs, device identifier, custom user identifier, or authentication token. The update connection does not use a cookie store, credential store, or response cache. As the recipient of the request, GitHub can see the source IP address and ordinary HTTPS request metadata.
 
 Update checks do not store a result cache or daily request count. If GitHub cannot be reached, Clipato displays a dialog with a button for manually checking the repository. Only choosing that button or the download action opens GitHub in your browser, whose own data practices then apply. App Store editions receive updates through the App Store instead of this external update mechanism.
 
 6. Privacy Mode and deletion
 
-Privacy Mode prevents automatic screenshot saving to the vault and new pinned-image history. It disables external automation and MCP, and they remain off after Privacy Mode is turned off until you enable them again. Privacy Mode does not erase existing files or logs, prevent recording files or explicit exports you request, clear the system clipboard, or guarantee that no temporary files will be created. It is not secure erasure or a network-wide privacy control.
+Privacy Mode prevents automatic screenshot saving to the vault and new pinned-image history. It disables external automation and MCP, and they remain off after Privacy Mode is turned off until you enable them again.
+
+If Privacy Mode is enabled when a GIF recording starts or while it is in progress, that recording copies only the completed GIF data to the clipboard and does not save it to the vault, even if Privacy Mode is subsequently turned off. GIF generation uses a local temporary directory, which is deleted after a successful copy. Other recordings and explicit exports you request still save files.
+
+Privacy Mode does not erase existing files or logs, clear the system clipboard, or guarantee that no temporary files will be created. It is not secure erasure or a network-wide privacy control.
 
 System Settings → Data Cleanup lets you select vault images, recordings, collections, and operation history. Images and recordings move to the system Trash; the chosen collection relationships and recent pinned-image records are removed. Collections and history cannot be restored inside the app. Cleanup also clears app thumbnails, but preserves settings and access logs. Exported copies, original imported files, backups, and copies held by other apps are not removed. Files in the Trash remain until the Trash is emptied under macOS rules.
 
@@ -54,4 +60,8 @@ You may revoke Screen Recording permission in macOS System Settings, disable lau
 
 7. Changes and privacy contact
 
-The notice must be updated when Clipato's data handling or services change. The release operator's identity, privacy contact, public policy URL, and any verified hosting retention terms must be completed before this draft is used for public distribution. No contact address or hosted URL has been configured in this draft.
+Maintainer: ehehrun
+
+Privacy contact email: ehehrun@kodify.vip
+
+For questions about Clipato privacy or data handling, contact the maintainer at the email above. This notice is updated with the app to reflect changes in data handling.

@@ -4,9 +4,17 @@ import ClipatoCore
 import SwiftUI
 
 enum AssetScanMode: Hashable {
-    case duplicates, similarImages
+    case duplicates, similarImages, barcodes
 
-    var title: String { self == .duplicates ? L("查找重复文件") : L("查找相似图片") }
+    var title: String {
+        switch self {
+        case .duplicates: return L("查找重复文件")
+        case .similarImages: return L("查找相似图片")
+        case .barcodes: return L("二维码 / 条形码筛选")
+        }
+    }
+
+    var minimumSelectionCount: Int { self == .barcodes ? 1 : 2 }
 
     func eligibleAssets(in assets: [CollectionAsset]) -> [CollectionAsset] {
         assets.filter {
@@ -23,22 +31,59 @@ struct AssetScanMenu: View {
     @ObservedObject var model: AppModel
     let assets: [CollectionAsset]
     let selected: Set<CollectionAsset>
+    @State private var pendingScan: (mode: AssetScanMode, assets: [CollectionAsset])?
+    @State private var barcodeImage: VaultImage?
 
     var body: some View {
         let selection = assets.filter { selected.contains($0) }
-        let scope = selection.count >= 2 ? selection : assets
+        let scope = selection.isEmpty ? assets : selection
         Menu {
-            Text(selection.count >= 2 ? L("检测已选 \(scope.count) 项") : L("检测当前列表 \(scope.count) 项"))
-            Button(L("查找重复文件")) { model.prepareAssetScan(scope, mode: .duplicates) }
+            Text(!selection.isEmpty ? L("检测已选 \(scope.count) 项") : L("检测当前列表 \(scope.count) 项"))
+            Button(L("查找重复文件")) { requestScan(.duplicates) }
                 .disabled(AssetScanMode.duplicates.eligibleAssets(in: scope).count < 2)
-            Button(L("查找相似图片")) { model.prepareAssetScan(scope, mode: .similarImages) }
+            Button(L("查找相似图片")) { requestScan(.similarImages) }
                 .disabled(AssetScanMode.similarImages.eligibleAssets(in: scope).count < 2)
+            Divider()
+            Menu(L("二维码/条形码识别")) {
+                Button(L("筛选含码图片")) { requestScan(.barcodes) }
+                    .disabled(model.imageProcessingNavigationBlocked || AssetScanMode.barcodes.eligibleAssets(in: scope).isEmpty)
+                if selection.count == 1, case .image(let id) = selection[0],
+                   let image = model.library?.images.first(where: { $0.id == id }) {
+                    Button(L("查看二维码/条形码内容")) { barcodeImage = image }
+                }
+                if model.section == .images, model.vaultBarcodeFilterIDs != nil {
+                    Divider()
+                    Button(L("清除筛选"), action: model.clearVaultBarcodeFilter)
+                }
+            }
         } label: {
             Image(systemName: "square.on.square").consoleFont(12)
                 .menuLabel(minimumWidth: 0, padding: 4)
         }
-        .menuStyle(.borderlessButton).fixedSize()
-        .help(L("重复与相似检测")).accessibilityLabel(L("重复与相似检测"))
+        .menuStyle(.borderlessButton).fixedSize(horizontal: true, vertical: false)
+        .help(L("图片检测与识别")).accessibilityLabel(L("图片检测与识别"))
+        .sheet(item: $barcodeImage) { image in
+            if let library = model.library {
+                BarcodeContentsView(url: library.imageURL(image), onClose: { barcodeImage = nil })
+            }
+        }
+        .confirmationDialog(L("确认检测当前列表？"), isPresented: Binding(
+            get: { pendingScan != nil }, set: { if !$0 { pendingScan = nil } }),
+            titleVisibility: .visible, presenting: pendingScan) { pending in
+                Button(L("开始检测")) {
+                    model.prepareAssetScan(pending.assets, mode: pending.mode)
+                    pendingScan = nil
+                }
+            } message: { pending in
+                Text(L("未选择项目，将检测当前列表中的 \(pending.assets.count) 项。"))
+            }
+    }
+
+    private func requestScan(_ mode: AssetScanMode) {
+        let selection = assets.filter { selected.contains($0) }
+        let scope = mode.eligibleAssets(in: selection.isEmpty ? assets : selection)
+        if selection.isEmpty { pendingScan = (mode, scope) }
+        else { model.prepareAssetScan(scope, mode: mode) }
     }
 }
 

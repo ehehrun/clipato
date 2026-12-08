@@ -84,6 +84,48 @@ final class KeyframeWriterTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testGeneratedPlayerUsesTheSelectedLanguageAndKeepsSessionJSONIsolated() async throws {
+        let settings = LanguageSettings.shared
+        let previousLanguage = settings.language
+        let previousPreference = UserDefaults.standard.object(forKey: "language")
+        defer {
+            settings.setLanguage(previousLanguage)
+            if let previousPreference { UserDefaults.standard.set(previousPreference, forKey: "language") }
+            else { UserDefaults.standard.removeObject(forKey: "language") }
+        }
+        let name = "录制 </script><script>alert(1)</script>"
+        for (language, identifier, play, pause) in [
+            (AppLanguage.english, "en", "Play", "Pause"),
+            (.simplifiedChinese, "zh-Hans", "播放", "暂停")
+        ] {
+            settings.setLanguage(language)
+            let directory = try temporaryDirectory()
+            addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+            let writer = KeyframeWriter(directory: directory, id: UUID(), createdAt: Date(), started: time(100),
+                sampleRate: 2, threshold: 0.01, width: 64, height: 48,
+                onFrame: { _ in }, onFailure: { error, _ in XCTFail(error.localizedDescription) }, name: name)
+            try append(writer, at: 100, color: (0, 255, 0))
+            let count = try await writer.finish(duration: 2).get()
+            XCTAssertEqual(count, 1)
+
+            let html = try String(contentsOf: directory.appendingPathComponent("player.html"), encoding: .utf8)
+            XCTAssertTrue(html.contains("<html lang=\"\(identifier)\">"))
+            let labels = try JSONDecoder().decode([String: String].self, from: scriptData(in: html, id: "labels"))
+            XCTAssertEqual(labels["播放"], play)
+            XCTAssertEqual(labels["暂停"], pause)
+            XCTAssertEqual(labels["回放时间"], settings.localized("回放时间"))
+            XCTAssertFalse(html.contains(">播放</button>"))
+            XCTAssertFalse(html.contains("alt=\"录屏关键帧\""))
+            XCTAssertFalse(html.contains("<script>alert(1)</script>"))
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let manifest = try decoder.decode(KeyframeManifest.self, from: scriptData(in: html, id: "session"))
+            XCTAssertEqual(manifest.name, name)
+            XCTAssertEqual(manifest.frames.map(\.file), ["frames/000001.png"])
+        }
+    }
+
     func testStopWhilePausedKeepsFrozenDurationAndNoPausedImages() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -122,5 +164,11 @@ final class KeyframeWriterTests: XCTestCase {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(KeyframeManifest.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
+    }
+
+    private func scriptData(in html: String, id: String) throws -> Data {
+        let start = try XCTUnwrap(html.range(of: "<script id=\"\(id)\" type=\"application/json\">"))
+        let end = try XCTUnwrap(html.range(of: "</script>", range: start.upperBound..<html.endIndex))
+        return Data(html[start.upperBound..<end.lowerBound].utf8)
     }
 }

@@ -4,6 +4,7 @@ struct StorageUsageView: View {
     @ObservedObject var library: LibraryStore
     @Environment(\.consoleFontScale) private var fontScale
     @State private var showDetails = false
+    @State private var showWarning = false
     @State private var refreshing = false
     @State private var isHovered = false
     private let imageColor = Color.blue
@@ -19,7 +20,7 @@ struct StorageUsageView: View {
     }
 
     private var detailLabel: String {
-        if library.storageUsageError != nil && library.storageUsage == nil { return L("统计失败，点击查看") }
+        if library.storageUsageError != nil && library.storageUsage == nil { return L("统计失败") }
         if let usage = library.storageUsage, !usage.isComplete { return L("部分文件不可访问") }
         if let maximum = library.storagePolicy.maximumBytes {
             if let usage = library.storageUsage, usage.mediaBytes > maximum { return L("媒体容量已超限") }
@@ -29,38 +30,66 @@ struct StorageUsageView: View {
         return L("图片、录屏、缓存与日志")
     }
 
+    private var hasWarning: Bool {
+        library.storageUsageError != nil
+    }
+
     var body: some View {
-        Button { showDetails = true } label: {
-            HStack(spacing: 9) {
-                usageRing.frame(width: 24 * fontScale, height: 24 * fontScale)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(usageLabel).consoleFont(12, weight: .semibold)
-                        .foregroundStyle(Palette.foreground).lineLimit(1)
-                    Text(detailLabel).consoleFont(10).foregroundStyle(Palette.muted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 6) {
+            Button { showDetails = true } label: {
+                HStack(spacing: 9) {
+                    usageRing.frame(width: 24 * fontScale, height: 24 * fontScale)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(usageLabel).consoleFont(12, weight: .semibold)
+                            .foregroundStyle(Palette.foreground).lineLimit(1)
+                        Text(detailLabel).consoleFont(10).foregroundStyle(Palette.muted)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .help(L("查看保管箱容量"))
+            if hasWarning {
+                Button {
+                    showDetails = false
+                    showWarning = true
+                } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .consoleFont(12)
+                        .foregroundStyle(Palette.warning)
+                        .frame(width: 26 * fontScale, height: 28 * fontScale)
+                        .contentShape(Rectangle())
+                }
+                .help(L("查看容量警告"))
+                .accessibilityLabel(L("查看容量警告"))
+                .accessibilityIdentifier("storage-usage-warning")
+            }
+            Button { showDetails = true } label: {
                 Image(systemName: "chevron.right").consoleFont(9, weight: .semibold)
                     .foregroundStyle(isHovered ? Palette.accent : Palette.muted)
+                    .frame(width: 12 * fontScale, height: 28 * fontScale)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 10).fill(Palette.card)
-                RoundedRectangle(cornerRadius: 10).fill(Palette.accent.opacity(isHovered ? 0.05 : 0))
-            }
-            .overlay {
-                SurfaceBorder(color: isHovered ? Palette.accent.opacity(0.4) : Palette.line,
-                              cornerRadius: 10, lineWidth: 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityLabel(L("查看保管箱容量"))
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 10).fill(Palette.card)
+            RoundedRectangle(cornerRadius: 10).fill(Palette.accent.opacity(isHovered ? 0.05 : 0))
+        }
+        .overlay {
+            SurfaceBorder(color: isHovered ? Palette.accent.opacity(0.4) : Palette.line,
+                          cornerRadius: 10, lineWidth: 1)
+        }
         .onHover { isHovered = $0 }
-        .help(L("查看保管箱容量"))
         .task { await library.refreshStorageUsage() }
         .popover(isPresented: $showDetails, arrowEdge: .trailing) { details }
+        .sheet(isPresented: $showWarning) { warningDetails }
         .onChange(of: showDetails) { _, isPresented in
             if isPresented { refresh() }
         }
@@ -124,32 +153,89 @@ struct StorageUsageView: View {
                             .consoleFont(11).foregroundStyle(.orange)
                     }
                 }
-                if !usage.isComplete {
-                    Label(L("统计不完整，以下位置无法访问；未读取的文件不计入当前数值。"), systemImage: "exclamationmark.triangle")
-                        .consoleFont(11).foregroundStyle(.orange)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(usage.unavailablePaths, id: \.self) { path in
-                                Text(path).consoleFont(10, design: .monospaced)
-                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }.frame(maxHeight: 110 * fontScale)
-                }
             } else {
                 Text(L("尚无容量统计，可点击刷新读取。"))
                     .consoleFont(12).foregroundStyle(Palette.muted)
             }
-            if let error = library.storageUsageError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .consoleFont(11).foregroundStyle(.orange).textSelection(.enabled)
-            }
             Text(L("图片与录屏共用媒体上限；缓存、访问日志、索引及设置单独统计。"))
                 .consoleFont(11).foregroundStyle(Palette.muted)
+            if hasWarning {
+                Button(L("查看容量警告")) {
+                    showDetails = false
+                    showWarning = true
+                }
+                .buttonStyle(.plain).consoleFont(11).foregroundStyle(Palette.muted)
+            }
         }
         .padding(18).frame(width: 330 * max(1, fontScale))
         .foregroundStyle(Palette.foreground).background(Palette.background)
         .focusEffectDisabled()
+    }
+
+    private var warningDetails: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Label(hasWarning ? L("容量统计警告") : L("保管箱空间"),
+                      systemImage: hasWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .consoleFont(17, weight: .semibold)
+                    .foregroundStyle(hasWarning ? Palette.warning : Palette.accent)
+                Spacer()
+                Button { showWarning = false } label: {
+                    Image(systemName: "xmark").consoleFont(11, weight: .semibold)
+                        .frame(width: 28 * max(1, fontScale), height: 28 * max(1, fontScale))
+                        .background(Palette.foreground.opacity(0.06), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Palette.muted)
+                .help(L("关闭")).accessibilityLabel(L("关闭"))
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("storage-warning-close")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let error = library.storageUsageError {
+                        Text(verbatim: error)
+                    } else if library.storageUsage?.isComplete == true {
+                        Text(L("容量统计已恢复正常。"))
+                    } else {
+                        Text(L("尚无容量统计，可点击刷新读取。"))
+                    }
+                }
+                .consoleFont(12)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Button(refreshing ? L("统计中…") : L("重新统计")) { refresh() }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(refreshing)
+                    if hasWarning {
+                        Button(L("仅忽略容量提示")) {
+                            library.ignoreStorageUsageError()
+                            showWarning = false
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .accessibilityIdentifier("storage-warning-ignore")
+                    }
+                    Spacer()
+                }
+                if hasWarning {
+                    MissingImageRecordsButton(library: library, images: library.images) { _ in
+                        showWarning = false
+                    }
+                }
+            }
+            .consoleFont(12)
+        }
+        .padding(24)
+        .frame(width: 560 * max(1, fontScale), height: 380 * max(1, fontScale))
+        .background(Palette.background)
+        .foregroundStyle(Palette.foreground)
+        .tint(Palette.accent)
+        .consoleTypography()
+        .accessibilityIdentifier("storage-usage-warning-details")
     }
 
     private func usageRow(_ title: String, bytes: Int64, color: Color) -> some View {

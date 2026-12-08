@@ -45,9 +45,9 @@ struct AssetSortPicker: View {
             HStack(spacing: 4) {
                 Text(shortTitle)
                 Image(systemName: selection.isAscending ? "arrow.up" : "arrow.down")
-            }.consoleFont(11).menuLabel(minimumWidth: 0, padding: 4)
+            }.consoleFont(12).menuLabel(minimumWidth: 0, padding: 4)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).fixedSize(horizontal: true, vertical: false)
         .help(selection.title)
         .accessibilityLabel(L("排序"))
         .accessibilityValue(selection.title)

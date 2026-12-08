@@ -9,6 +9,8 @@ enum ImagePreviewAsset {
 
     static func load(at url: URL) throws -> ImagePreviewAsset {
         try Task.checkCancellation()
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw LibraryError.unreadableImage(url.lastPathComponent)
         }

@@ -33,7 +33,7 @@ struct AppearanceSettingsView: View {
                         Text(theme.title).tag(theme)
                     }
                 }
-                .pickerStyle(.segmented)
+                .consoleSegmentedPicker()
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text(L("强调色"))
@@ -65,7 +65,7 @@ struct AppearanceSettingsView: View {
                             Text(L("\(size.rawValue) px")).tag(size)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .consoleSegmentedPicker()
                     .labelsHidden()
                     Text(L("14 px 为正常倍率；整体调整控制台字号，保留标题、正文和辅助文字的大小层级。"))
                         .consoleFont(11).foregroundStyle(.secondary)

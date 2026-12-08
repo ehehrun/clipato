@@ -32,6 +32,7 @@ def git(*arguments):
 
 def choose(screen, version, build, selected, channel="stable"):
     options = [
+        "Universal · Apple Silicon + Intel",
         "Apple Silicon · arm64",
         "Intel · x86_64",
         "构建前运行 Release 测试",
@@ -45,8 +46,8 @@ def choose(screen, version, build, selected, channel="stable"):
     while True:
         screen.erase()
         height, width = screen.getmaxyx()
-        if height < 17 or width < 64:
-            screen.addstr(0, 0, "请扩大终端窗口（至少 64 列、17 行）。"[:max(0, width // 2 - 1)])
+        if height < 18 or width < 64:
+            screen.addstr(0, 0, "请扩大终端窗口（至少 64 列、18 行）。"[:max(0, width // 2 - 1)])
         else:
             screen.addstr(1, 2, f"Clipato · 本地发布 · {channel.title()}", curses.A_BOLD)
             screen.addstr(3, 2, f"版本 {version} · 构建 {build}")
@@ -59,12 +60,12 @@ def choose(screen, version, build, selected, channel="stable"):
                 style = curses.A_REVERSE if index == current else curses.A_NORMAL
                 screen.addstr(8 + index, 2, f" {prefix} {label} ", style)
             if message:
-                screen.addstr(14, 2, message, curses.A_BOLD)
+                screen.addstr(15, 2, message, curses.A_BOLD)
         screen.refresh()
         key = screen.get_wch()
         if key in ("q", "Q", "\x1b"):
             return "cancel"
-        if height < 17 or width < 64:
+        if height < 18 or width < 64:
             continue
         if key == curses.KEY_UP:
             current = (current - 1) % len(options)
@@ -78,7 +79,7 @@ def choose(screen, version, build, selected, channel="stable"):
         elif key in ("c", "C"):
             return "toggle-channel"
         elif key in ("\n", "\r", curses.KEY_ENTER):
-            if selected[0] or selected[1]:
+            if any(selected[:3]):
                 return "continue"
             message = "请至少勾选一种架构。"
 
@@ -247,7 +248,8 @@ def release_notes(version, build, commit, architectures, channel="stable"):
         changes = version_changes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), version)
     except (OSError, ValueError) as error:
         raise ReleaseError(f"请补齐当前版本的功能更新记录：{error}") from error
-    names = {"arm64": "Apple Silicon（M 系列芯片）", "x86_64": "Intel"}
+    names = {"universal": "Universal（Apple Silicon 与 Intel 通用）",
+             "arm64": "Apple Silicon（M 系列芯片）", "x86_64": "Intel"}
     lines = [f"# {release_title(version, build, channel)}", "", "## 本次更新", "", changes, "## 下载", ""]
     lines.extend(f"- {names[architecture]}：`-{architecture}.dmg`。" for architecture in architectures)
     lines.extend([
@@ -335,7 +337,7 @@ def main():
         edit_version(version, build, arguments.dry_run)
         return
     os.chdir(ROOT)
-    selected = [True, True, True, False, False]
+    selected = [True, False, False, True, False, False]
     channel = arguments.release_channel
     while True:
         action = curses.wrapper(choose, version, build, selected, channel)
@@ -348,8 +350,8 @@ def main():
             channel = "nightly" if channel == "stable" else "stable"
         else:
             version, build = edit_version(version, build, arguments.dry_run)
-    arm64, intel, tests, backup, upload = selected
-    architectures = [architecture for architecture, enabled in [("arm64", arm64), ("x86_64", intel)] if enabled]
+    universal, arm64, intel, tests, backup, upload = selected
+    architectures = [architecture for architecture, enabled in [("universal", universal), ("arm64", arm64), ("x86_64", intel)] if enabled]
     paths = asset_paths(version, build, architectures)
     commit = git("rev-parse", "HEAD")
     remote, repository = github_destination() if upload else (None, None)

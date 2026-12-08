@@ -2,22 +2,22 @@ import SwiftUI
 
 struct PrivacyPolicyView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var chinese = [.simplifiedChinese, .traditionalChinese].contains(LanguageSettings.shared.resolvedLanguage)
+    @State private var language = LanguageSettings.shared.resolvedLanguage
     @State private var text = ""
     @State private var errorMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
-                Text(L("隐私")).consoleFont(18, weight: .semibold)
+                Text(L("隐私说明")).consoleFont(18, weight: .semibold)
                 Spacer()
-                Picker(L("语言"), selection: $chinese) {
-                    Text("English").tag(false)
-                    Text("简体中文").tag(true)
+                Picker(L("语言"), selection: $language) {
+                    ForEach(AppLanguage.allCases.filter { $0 != .system }) { language in
+                        Text(language.title).tag(language)
+                    }
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 200)
+                .pickerStyle(.menu).fixedSize()
                 .accessibilityIdentifier("privacy-policy-language")
             }
             ScrollView {
@@ -47,9 +47,9 @@ struct PrivacyPolicyView: View {
         .foregroundStyle(Palette.foreground)
         .tint(Palette.accent)
         .consoleTypography()
-        .task(id: chinese) {
+        .task(id: language) {
             do {
-                let name = chinese ? "PrivacyPolicy.zh-CN" : "PrivacyPolicy.en"
+                let name = language == .simplifiedChinese ? "PrivacyPolicy.zh-CN" : "PrivacyPolicy.\(language.rawValue)"
                 guard let url = LanguageSettings.resourceBundle.url(forResource: name, withExtension: "txt") else {
                     throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: name + ".txt"])
                 }

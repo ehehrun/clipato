@@ -16,6 +16,8 @@ actor ThumbnailLoader {
     func image(at url: URL) throws -> CGImage {
         try Task.checkCancellation()
         if let image = cache.object(forKey: url as NSURL) { return image }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
 
         // The actor serializes decoding; cancelled, offscreen requests stop before touching disk.
         let image = try autoreleasepool {

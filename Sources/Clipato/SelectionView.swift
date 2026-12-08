@@ -274,8 +274,8 @@ final class SelectionView: NSView {
         case .resize(let handle, _):
             cursor = handle == 1 || handle == 5 ? .resizeUpDown : .resizeLeftRight
         case nil:
-            if let textEditor, textEditor.frame.contains(point) {
-                cursor = .iBeam
+            if let textEditor, textEditor.isResizingText || textEditor.frame.contains(point) {
+                cursor = textEditor.editingCursor(at: textEditor.convert(point, from: self))
             } else if isOverToolbar(point) {
                 cursor = .arrow
             } else if !selection.isEmpty, let handle = handleCenters.firstIndex(where: { hypot($0.x - point.x, $0.y - point.y) <= 8 }) {
@@ -452,14 +452,16 @@ final class SelectionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if isColorPicking, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let character = event.charactersIgnoringModifiers?.lowercased()
+        if isColorPicking, modifiers.isEmpty {
             if event.keyCode == 48 {
                 colorFormat = colorFormat.next
                 didCopyColor = false
                 updatePointerOverlay()
                 return
             }
-            if event.charactersIgnoringModifiers?.lowercased() == "c" {
+            if character == "c" {
                 if let value = currentColorValue {
                     colorPasteboard.clearContents()
                     didCopyColor = colorPasteboard.setString(value, forType: .string)
@@ -479,9 +481,9 @@ final class SelectionView: NSView {
             updateSelection()
         } else if event.keyCode == 53 { cancel() }
         else if event.keyCode == 36 || event.keyCode == 76 { finish(.copy) }
-        else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "z" {
-            if event.modifierFlags.contains(.shift) { redo() } else { undo() }
-        } else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c" { finish(.copy) }
+        else if (modifiers == .command || modifiers == [.command, .shift]), character == "z" {
+            if modifiers.contains(.shift) { redo() } else { undo() }
+        } else if modifiers == .command, character == "c" { finish(.copy) }
         else { super.keyDown(with: event) }
     }
 
@@ -737,7 +739,7 @@ final class SelectionView: NSView {
         case .recording:
             recordingModePicker.identifier = NSUserInterfaceItemIdentifier("recording-mode-picker")
             recordingModePicker.focusRingType = .none
-            recordingModePicker.controlSize = .small
+            recordingModePicker.controlSize = .large
             recordingModePicker.segmentStyle = .texturedRounded
             recordingModePicker.font = .systemFont(ofSize: 12)
             recordingModePicker.segmentCount = Self.videoRecordingModes.count
@@ -837,7 +839,7 @@ final class SelectionView: NSView {
         stack.spacing = 6
         mosaicShapePicker.identifier = NSUserInterfaceItemIdentifier("mosaic-shape")
         mosaicShapePicker.focusRingType = .none
-        mosaicShapePicker.controlSize = .small
+        mosaicShapePicker.controlSize = .large
         mosaicShapePicker.segmentStyle = .texturedRounded
         mosaicShapePicker.font = .systemFont(ofSize: 12)
         mosaicShapePicker.segmentCount = MosaicShape.allCases.count
@@ -1202,7 +1204,8 @@ final class SelectionView: NSView {
         color = annotation.color
         fontSize = annotation.fontSize * scale
         fontSizePicker.selectItem(withTitle: "\(Int(fontSize)) pt")
-        let editor = AnnotationTextEditor(annotation: annotation, maximumHeight: pixelSelection.height - origin.y)
+        let editor = AnnotationTextEditor(annotation: annotation, maximumWidth: pixelSelection.width - origin.x,
+                                          maximumHeight: pixelSelection.height - origin.y)
         textEditor = editor
         editor.onFinish = { [weak self, weak editor] annotation in
             guard let self else { return }

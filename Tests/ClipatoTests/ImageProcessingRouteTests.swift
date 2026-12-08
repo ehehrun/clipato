@@ -10,7 +10,7 @@ final class ImageProcessingRouteTests: XCTestCase {
         let images = try addImages(to: library)
         model.selected = [images[1].id]
         let capabilities: [ImageProcessingCapability] = [.tool(.compress), .tool(.resize), .tool(.convert),
-                                                       .tool(.grid), .rename, .scan(.duplicates), .scan(.similarImages)]
+                                                       .tool(.grid), .rename, .scan(.duplicates), .scan(.similarImages), .gifCompression]
         for capability in capabilities {
             model.selectImageProcessingSource(capability)
             XCTAssertEqual(model.imageProcessingRoute, .sourceSelection(capability))
@@ -50,6 +50,8 @@ final class ImageProcessingRouteTests: XCTestCase {
             case .scan:
                 XCTAssertEqual(model.imageProcessingRoute, .scanResults)
                 XCTAssertEqual(model.externalScanURLs, inputs)
+            case .gifCompression:
+                XCTFail("This fixture exercises still-image capabilities.")
             }
             model.returnToImageProcessingInput()
             XCTAssertEqual(model.imageProcessingRoute, .sourceSelection(capability))

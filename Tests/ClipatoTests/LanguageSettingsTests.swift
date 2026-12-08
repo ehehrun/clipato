@@ -80,8 +80,11 @@ final class LanguageSettingsTests: XCTestCase {
         var tables: [AppLanguage: [String: String]] = [:]
         let settings = LanguageSettings(defaults: try makeDefaults())
         for language in explicitLanguages {
-            let directory = try XCTUnwrap(LanguageSettings.resourceBundle.url(forResource: language.rawValue.lowercased(), withExtension: "lproj"))
-            let data = try Data(contentsOf: directory.appendingPathComponent("Localizable.strings"))
+            let resource = try XCTUnwrap(LanguageSettings.resourceBundle.url(forResource: "Localizable", withExtension: "strings",
+                subdirectory: nil, localization: language.rawValue))
+            XCTAssertEqual(resource.deletingLastPathComponent().deletingPathExtension().lastPathComponent
+                .caseInsensitiveCompare(language.rawValue), .orderedSame)
+            let data = try Data(contentsOf: resource)
             let table = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
             XCTAssertFalse(table.isEmpty, language.rawValue)
             XCTAssertNotNil(table["取消"], language.rawValue)
@@ -121,6 +124,20 @@ final class LanguageSettingsTests: XCTestCase {
         }
         let unexpectedValue = await reader.value
         XCTAssertNil(unexpectedValue)
+    }
+
+    func testUpdateSkillAndImageFailureMessagesUseTheirLocalizedResources() throws {
+        let settings = LanguageSettings(defaults: try makeDefaults())
+        settings.setLanguage(.english)
+        let url = "https://example.test/releases?tag=v0.1.9#download"
+        let filename = "录屏 \"original\".gif"
+        let reason = "Cannot read /Volumes/Media/录屏.gif"
+
+        XCTAssertEqual(settings.localized("替换"), "Replace")
+        XCTAssertEqual(settings.localized("无法打开下载地址：\(url)"), "Unable to open the download URL: \(url)")
+        XCTAssertEqual(settings.localized("无法识别图片：\(filename)\n\(reason)"),
+                       "Unable to recognize codes in image: \(filename)\n\(reason)")
+        XCTAssertEqual(settings.localized("Clipato-\(3)张图片"), "Clipato-3-images")
     }
 
     private func makeDefaults() throws -> UserDefaults {

@@ -154,11 +154,13 @@ final class StatusMenuTests: XCTestCase {
         let image = try library.addImage(pixels(), source: "截图", filename: "remembered.png")
         delegate.menuWillOpen(menu)
         XCTAssertTrue(recent.isEnabled)
+        XCTAssertTrue(model.canPinLatestImage)
         let clear = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("clearOperationHistory") })
 
         XCTAssertTrue(application.sendAction(try XCTUnwrap(clear.action), to: clear.target, from: clear))
 
         XCTAssertFalse(recent.isEnabled, "The same menu item must update before the menu opens again.")
+        XCTAssertFalse(model.canPinLatestImage)
         XCTAssertEqual(library.images, [image])
         XCTAssertTrue(FileManager.default.fileExists(atPath: library.imageURL(image).path))
         XCTAssertNil(model.errorMessage)
@@ -249,6 +251,7 @@ final class StatusMenuTests: XCTestCase {
 
         XCTAssertFalse(recent.isEnabled)
         let diagnostic = try XCTUnwrap(model.errorMessage)
+        XCTAssertFalse(model.canPinLatestImage)
         XCTAssertTrue(diagnostic.contains("operationHistory"), diagnostic)
         XCTAssertFalse(diagnostic.isEmpty)
         await library.cancelStorageWorkAndWait()

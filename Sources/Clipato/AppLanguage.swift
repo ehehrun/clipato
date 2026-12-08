@@ -62,7 +62,9 @@ final class LanguageSettings: @unchecked Sendable {
 
     private static let bundles: [AppLanguage: Bundle] = Dictionary(uniqueKeysWithValues:
         AppLanguage.allCases.filter { $0 != .system }.map { language in
-            (language, Bundle(url: resourceBundle.url(forResource: language.rawValue.lowercased(), withExtension: "lproj")!)!)
+            let identifier = resourceBundle.localizations.first { $0.caseInsensitiveCompare(language.rawValue) == .orderedSame }!
+            let directory = resourceBundle.url(forResource: identifier, withExtension: "lproj")!
+            return (language, Bundle(url: directory)!)
         }
     )
 
@@ -157,6 +159,16 @@ func workspaceErrorDescription(_ error: Error) -> String {
 
 func imageProcessingErrorDescription(_ error: Error) -> String {
     if error is ImageGridError { return imageGridErrorDescription(error) }
+    if let gif = error as? GIFCompressionError {
+        switch gif {
+        case .invalidSettings: return L("GIF 尺寸须为 1–32768 px，宽高须同时设置；帧率须为 1–100 fps，色数可选 32、64、128 或 256，目标体积须大于 0。")
+        case .unreadableGIF(let url): return L("无法读取完整的 GIF：\(url.path)")
+        case .invalidFrame(let index): return L("无法解码 GIF 第 \(index + 1) 帧。")
+        case .encodingFailed: return L("无法生成压缩后的 GIF。")
+        case .targetSizeUnreachable(let target, let minimum):
+            return L("无法达到 \(target) 字节的目标，已尝试的最小结果为 \(minimum) 字节。")
+        }
+    }
     guard let processing = error as? ImageProcessingError else { return error.localizedDescription }
     switch processing {
     case .invalidDimensions(let width, let height): return L("尺寸须为 1–32768 px：\(width) × \(height)。")

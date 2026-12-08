@@ -414,7 +414,8 @@ final class EditorImageCanvas: NSView {
     }
 
     private func beginTextEditing(_ annotation: ImageAnnotation, index: Int?) {
-        let editor = AnnotationTextEditor(annotation: annotation, maximumHeight: CGFloat(image.height) - annotation.points[0].y)
+        let editor = AnnotationTextEditor(annotation: annotation, maximumWidth: CGFloat(image.width) - annotation.points[0].x,
+                                          maximumHeight: CGFloat(image.height) - annotation.points[0].y)
         textEditor = editor
         editingTextIndex = index
         editor.onFinish = { [weak self, weak editor] result in

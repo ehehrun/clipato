@@ -1,14 +1,17 @@
 import SwiftUI
 
 func matchingVaultImages(_ images: [VaultImage], query: String, collectionFilter: CollectionFilter,
-                         tagFilter: AssetTagFilter, collectionMembers: [UUID: Set<CollectionAsset>]) -> [VaultImage] {
+                         tagFilter: AssetTagFilter, collectionMembers: [UUID: Set<CollectionAsset>],
+                         barcodeFilterIDs: Set<UUID>? = nil) -> [VaultImage] {
     let collectedAssets = collectionFilter == .unfiled
         ? collectionMembers.values.reduce(into: Set<CollectionAsset>()) { $0.formUnion($1) }
         : []
     return images.filter {
-        collectionFilter.includes(.image($0.id), collectedAssets: collectedAssets) &&
+        if let barcodeFilterIDs, !barcodeFilterIDs.contains($0.id) { return false }
+        return collectionFilter.includes(.image($0.id), collectedAssets: collectedAssets) &&
             tagFilter.includes($0.tag) && (query.isEmpty ||
-            $0.filename.localizedCaseInsensitiveContains(query) || $0.source.localizedCaseInsensitiveContains(query))
+            $0.filename.localizedCaseInsensitiveContains(query) || $0.source.localizedCaseInsensitiveContains(query) ||
+            $0.sourceTitle.localizedCaseInsensitiveContains(query))
     }
 }
 
@@ -22,12 +25,16 @@ struct VaultImageFilterControls: View {
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
+                Image(systemName: "magnifyingglass").consoleFont(12).foregroundStyle(Palette.muted)
                 TextField(L("搜索"), text: $query).textFieldStyle(.plain).consoleFont(12)
                     .environment(\.isFocusEffectEnabled, true)
                     .help(L("搜索名称或来源")).accessibilityLabel(L("搜索名称或来源"))
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").consoleFont(12)
+                            .frame(width: 20 * max(1, fontScale), height: 28 * max(1, fontScale))
+                            .contentShape(Rectangle())
+                    }
                         .buttonStyle(.plain).foregroundStyle(Palette.muted)
                 }
             }
@@ -53,9 +60,9 @@ struct VaultDisplayModePicker: View {
             }.pickerStyle(.inline)
         } label: {
             Label(selection.title, systemImage: selection.symbol)
-                .consoleFont(11).menuLabel(minimumWidth: 0, padding: 4)
+                .consoleFont(12).menuLabel(minimumWidth: 0, padding: 4)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).fixedSize(horizontal: true, vertical: false)
         .help(L("展示模式：\(selection.title) · 概览仅展示图片，悬停查看收藏夹"))
         .accessibilityLabel(L("展示模式")).accessibilityValue(selection.title)
     }

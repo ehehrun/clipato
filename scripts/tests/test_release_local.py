@@ -84,7 +84,7 @@ class LocalReleaseTests(unittest.TestCase):
     def remote_git(self, *arguments):
         return self.run_git(*arguments, cwd=self.origin)
 
-    def assets(self, architectures=("arm64",)):
+    def assets(self, architectures=("universal",)):
         paths = release.asset_paths("1.2.3", "4", architectures)
         for image, checksum in zip(paths[::2], paths[1::2]):
             image.parent.mkdir(exist_ok=True)
@@ -125,7 +125,7 @@ class LocalReleaseTests(unittest.TestCase):
 
     def run_plan(self, upload):
         def choose(function, version, build, selected, channel):
-            selected[4] = upload
+            selected[5] = upload
             return "continue"
         output = io.StringIO()
         directory = Path.cwd()
@@ -144,6 +144,11 @@ class LocalReleaseTests(unittest.TestCase):
         output = self.run_plan(upload=True)
         self.assertIn("## 本次更新", output)
         self.assertIn("工具栏功能提示。", output)
+        self.assertIn("架构：universal", output)
+        self.assertIn("Universal（Apple Silicon 与 Intel 通用）", output)
+        self.assertIn("-universal.dmg", output)
+        self.assertNotIn("-arm64.dmg", output)
+        self.assertNotIn("-x86_64.dmg", output)
         self.assert_no_release_mutation()
 
     def test_missing_changes_block_publication_preview_but_allow_a_local_build_plan(self):
@@ -156,7 +161,7 @@ class LocalReleaseTests(unittest.TestCase):
     def test_checksum_rejects_content_and_filename_mismatches(self):
         paths = self.assets()
         original = paths[1].read_text()
-        for invalid in ("0" * 64 + "  " + paths[0].name + "\n", original.replace("arm64", "x86_64")):
+        for invalid in ("0" * 64 + "  " + paths[0].name + "\n", original.replace("universal", "x86_64")):
             with self.subTest(checksum=invalid):
                 paths[1].write_text(invalid)
                 with self.assertRaisesRegex(release.ReleaseError, "SHA-256"):

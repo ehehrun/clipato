@@ -80,7 +80,7 @@ struct CollageView: View {
                     ForEach(CollageWorkspaceMode.allCases, id: \.self) { mode in
                         Text(mode.title).tag(mode)
                     }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 300, height: 28)
+                }.consoleSegmentedPicker().labelsHidden()
                     .disabled(longScreenshotState.isWorking)
                 Button(action: onClose) { Image(systemName: "xmark") }
                     .buttonStyle(QuietButtonStyle())

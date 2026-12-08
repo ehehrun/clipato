@@ -92,6 +92,25 @@ final class LibraryStorageUsageTests: XCTestCase {
         XCTAssertEqual(usage.totalBytes, 0)
     }
 
+    func testRenamingAFileOutsideTheVaultReportsItsStaleIndexedPathWithoutGuessingTheReplacement() throws {
+        let root = try temporaryDirectory()
+        let item = VaultImage(id: UUID(), filename: "recording.gif", createdAt: Date(), width: 1, height: 1, source: "GIF 录制")
+        let original = root.appendingPathComponent("Images/\(item.id.uuidString)/recording.gif")
+        let renamed = original.deletingLastPathComponent().appendingPathComponent("renamed.gif")
+        try write(101, to: original)
+        try FileManager.default.moveItem(at: original, to: renamed)
+
+        let usage = try LibraryStorageUsage.scan(root: root, images: [item], recordingDirectories: [],
+                                                cacheDirectories: [], recordingReadErrors: [])
+
+        XCTAssertFalse(usage.isComplete)
+        XCTAssertEqual(usage.imageBytes, 0)
+        XCTAssertEqual(usage.unavailablePaths.count, 1)
+        XCTAssertTrue(usage.unavailablePaths[0].contains(original.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: renamed.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+    }
+
     func testLogsCountOnceWithoutFollowingNestedSymlinksAndDoNotConsumeMediaQuota() throws {
         let root = try temporaryDirectory()
         let logs = root.appendingPathComponent("Logs/Clipato")

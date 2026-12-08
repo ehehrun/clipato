@@ -50,8 +50,22 @@ final class VaultSelectionTests: XCTestCase {
         selected = selection.select(ids[4], in: ids, modifiers: [], selected: selected)
         XCTAssertEqual(selected, [ids[4]])
         selected = selection.select(ids[4], in: ids, modifiers: [], selected: selected)
+        XCTAssertTrue(selected.isEmpty)
+        XCTAssertNil(selection.anchor)
+    }
+
+    func testClickingTheOnlySelectedImageAgainClearsTheAnchorBeforeStartingAnotherRange() {
+        var selection = VaultSelection()
+        var selected = selection.select(ids[1], in: ids, modifiers: [], selected: [])
+        selected = selection.select(ids[1], in: ids, modifiers: [], selected: selected)
+        XCTAssertTrue(selected.isEmpty)
+        XCTAssertNil(selection.anchor)
+
+        selected = selection.select(ids[4], in: ids, modifiers: [.shift], selected: selected)
         XCTAssertEqual(selected, [ids[4]])
         XCTAssertEqual(selection.anchor, ids[4])
+        selected = selection.select(ids[2], in: ids, modifiers: [.shift], selected: selected)
+        XCTAssertEqual(selected, Set(ids[2...4]))
     }
 
     func testRangeFollowsFilteredOrderWithoutSelectingHiddenImages() {
@@ -117,6 +131,9 @@ final class VaultSelectionTests: XCTestCase {
         selected = VaultSelection.select(video, in: visible, modifiers: [], anchor: &anchor, selected: selected)
         XCTAssertEqual(selected, [video])
         XCTAssertEqual(anchor, video)
+        selected = VaultSelection.select(video, in: visible, modifiers: [], anchor: &anchor, selected: selected)
+        XCTAssertTrue(selected.isEmpty)
+        XCTAssertNil(anchor)
     }
 
     func testKeyframeShiftRangeUsesSameRulesAndRetainsOtherFrames() {
@@ -128,6 +145,11 @@ final class VaultSelectionTests: XCTestCase {
         selected = VaultSelection.select(3, in: frames, modifiers: [.command], anchor: &anchor, selected: selected)
         XCTAssertEqual(selected, [1, 2, 4, 7])
         XCTAssertEqual(anchor, 3)
+        selected = VaultSelection.select(4, in: frames, modifiers: [], anchor: &anchor, selected: selected)
+        XCTAssertEqual(selected, [4])
+        selected = VaultSelection.select(4, in: frames, modifiers: [], anchor: &anchor, selected: selected)
+        XCTAssertTrue(selected.isEmpty)
+        XCTAssertNil(anchor)
     }
 
     func testPreviewPrefersMostRecentVisibleSelectionOverEarlierSelectedImage() {
