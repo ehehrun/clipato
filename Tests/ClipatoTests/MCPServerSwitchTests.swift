@@ -138,12 +138,13 @@ final class MCPServerSwitchTests: XCTestCase {
         let session = try Session(binary: binary, arguments: ["--library", library.path, "mcp"], root: root)
         defer { session.stop() }
         let exited = try await waitUntil { !session.process.isRunning }
-        XCTAssertTrue(exited)
+        let errors = try session.errors()
+        XCTAssertTrue(exited, errors)
         guard !session.process.isRunning else { return }
-        XCTAssertEqual(session.process.terminationReason, .exit)
-        XCTAssertEqual(session.process.terminationStatus, 1)
+        XCTAssertEqual(session.process.terminationReason, .exit, errors)
+        XCTAssertEqual(session.process.terminationStatus, 1, errors)
         XCTAssertTrue(try session.messages().isEmpty)
-        XCTAssertTrue(try session.errors().contains(MCPServerError.mcpDisabled.localizedDescription))
+        XCTAssertTrue(errors.contains(MCPServerError.mcpDisabled.localizedDescription), errors)
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.path))
     }
 
@@ -164,13 +165,14 @@ final class MCPServerSwitchTests: XCTestCase {
         MCPSettings.setServerEnabled(false, in: defaults)
         MCPSettings.setServerEnabled(true, in: defaults)
         let exited = try await waitUntil { !session.process.isRunning }
-        XCTAssertTrue(exited, "Revocation must wake the server while stdin remains open")
+        let errors = try session.errors()
+        XCTAssertTrue(exited, "Revocation must wake the server while stdin remains open: \(errors)")
         guard !session.process.isRunning else { return }
-        XCTAssertEqual(session.process.terminationReason, .exit)
-        XCTAssertEqual(session.process.terminationStatus, 1)
+        XCTAssertEqual(session.process.terminationReason, .exit, errors)
+        XCTAssertEqual(session.process.terminationStatus, 1, errors)
         XCTAssertTrue(MCPSettings.isEnabled(in: defaults))
         XCTAssertTrue(MCPSettings.isServerEnabled(in: defaults))
-        XCTAssertTrue(try session.errors().contains(MCPServerError.mcpDisabled.localizedDescription))
+        XCTAssertTrue(errors.contains(MCPServerError.mcpDisabled.localizedDescription), errors)
 
         let renewed = try Session(binary: binary, arguments: arguments, root: root)
         defer { renewed.stop() }
@@ -180,8 +182,9 @@ final class MCPServerSwitchTests: XCTestCase {
         XCTAssertTrue(renewedReady, renewalErrors)
         try renewed.input.fileHandleForWriting.close()
         let renewedExited = try await waitUntil { !renewed.process.isRunning }
-        XCTAssertTrue(renewedExited)
-        if !renewed.process.isRunning { XCTAssertEqual(renewed.process.terminationStatus, 0) }
+        let renewedExitErrors = try renewed.errors()
+        XCTAssertTrue(renewedExited, renewedExitErrors)
+        if !renewed.process.isRunning { XCTAssertEqual(renewed.process.terminationStatus, 0, renewedExitErrors) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.path))
     }
 
@@ -212,12 +215,13 @@ final class MCPServerSwitchTests: XCTestCase {
 
         MCPSettings.setServerEnabled(false, in: defaults)
         let exited = try await waitUntil { !session.process.isRunning }
-        XCTAssertTrue(exited)
+        let errors = try session.errors()
+        XCTAssertTrue(exited, errors)
         guard !session.process.isRunning else { return }
-        XCTAssertEqual(session.process.terminationReason, .exit)
-        XCTAssertEqual(session.process.terminationStatus, 1)
+        XCTAssertEqual(session.process.terminationReason, .exit, errors)
+        XCTAssertEqual(session.process.terminationStatus, 1, errors)
         XCTAssertFalse(try session.messages().contains { $0["id"] as? Int == 2 }, "Cancelled work must not deliver a success or error result")
-        XCTAssertTrue(try session.errors().contains(MCPServerError.mcpDisabled.localizedDescription))
+        XCTAssertTrue(errors.contains(MCPServerError.mcpDisabled.localizedDescription), errors)
         XCTAssertEqual(try Data(contentsOf: source), original)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         XCTAssertFalse(try hasStaging(in: root))
@@ -256,7 +260,8 @@ final class MCPServerSwitchTests: XCTestCase {
         try FileManager.default.copyItem(at: build.appendingPathComponent("Clipato_Clipato.bundle"),
                                         to: resources.appendingPathComponent("Clipato_Clipato.bundle"))
         let info = try PropertyListSerialization.data(fromPropertyList: [
-            "CFBundleIdentifier": name, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL"
+            "CFBundleIdentifier": name, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": AppVersion.number, "CFBundleVersion": AppVersion.build
         ], format: .xml, options: 0)
         try info.write(to: contents.appendingPathComponent("Info.plist"))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

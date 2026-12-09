@@ -18,7 +18,8 @@ final class AppStoreAutomationRestrictionTests: XCTestCase {
                                         to: resources.appendingPathComponent("Clipato_Clipato.bundle"))
         let name = "Clipato.AppStoreCommandRestrictionTests.\(UUID())"
         let info = try PropertyListSerialization.data(fromPropertyList: [
-            "CFBundleIdentifier": name, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL"
+            "CFBundleIdentifier": name, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": AppVersion.number, "CFBundleVersion": AppVersion.build
         ], format: .xml, options: 0)
         try info.write(to: contents.appendingPathComponent("Info.plist"))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -50,9 +51,9 @@ final class AppStoreAutomationRestrictionTests: XCTestCase {
             if process.isRunning { process.terminate() }
             process.waitUntilExit()
 
-            XCTAssertEqual(process.terminationStatus, 69)
-            XCTAssertTrue(output.fileHandleForReading.readDataToEndOfFile().isEmpty)
             let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            XCTAssertEqual(process.terminationStatus, 69, message)
+            XCTAssertTrue(output.fileHandleForReading.readDataToEndOfFile().isEmpty)
             XCTAssertTrue(message.contains("Mac App Store"), message)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Library/Logs/Clipato").path))

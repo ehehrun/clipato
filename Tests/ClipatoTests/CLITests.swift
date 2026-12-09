@@ -817,10 +817,11 @@ final class CLITests: XCTestCase {
             for job in jobs { job.process.waitUntilExit() }
             XCTAssertEqual(jobs.filter { $0.process.terminationStatus == 0 }.count, 1)
             for job in jobs {
-                XCTAssertEqual(job.process.terminationReason, .exit)
+                let diagnostics = try String(contentsOf: job.errors, encoding: .utf8)
+                XCTAssertEqual(job.process.terminationReason, .exit, diagnostics)
                 if job.process.terminationStatus != 0 {
-                    XCTAssertEqual(job.process.terminationStatus, 1)
-                    XCTAssertTrue(try String(contentsOf: job.errors, encoding: .utf8).contains("输出文件已存在"))
+                    XCTAssertEqual(job.process.terminationStatus, 1, diagnostics)
+                    XCTAssertTrue(diagnostics.contains("输出文件已存在"), diagnostics)
                 }
             }
             let image = try LibraryStore.readImage(at: output)
@@ -898,6 +899,33 @@ final class CLITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("frames").path))
     }
 
+    func testExecutableReadsItsPackagedVersionBeforeRunningCommands() throws {
+        let directory = try temporaryDirectory()
+        let binary = try isolatedProcessExecutable(in: directory)
+        let infoURL = directory.appendingPathComponent("CLI.app/Contents/Info.plist")
+        var info = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), format: nil)
+            as? [String: String])
+        info["CFBundleShortVersionString"] = "9.8.7"
+        info["CFBundleVersion"] = "654"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: infoURL)
+        let output = Pipe()
+        let errors = Pipe()
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["--version"]
+        process.standardOutput = output
+        process.standardError = errors
+        try process.run()
+        process.waitUntilExit()
+        let diagnostics = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+
+        XCTAssertEqual(process.terminationReason, .exit, diagnostics)
+        XCTAssertEqual(process.terminationStatus, 0, diagnostics)
+        XCTAssertTrue(diagnostics.isEmpty, diagnostics)
+        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self),
+                       "Clipato 9.8.7 (654)\n")
+    }
+
     func testExecutableValidatesInteractiveCommandsBeforeStartingAppKit() throws {
         let directory = try temporaryDirectory()
         let existing = directory.appendingPathComponent("existing.png")
@@ -922,9 +950,10 @@ final class CLITests: XCTestCase {
             try process.run()
             try handle.close()
             process.waitUntilExit()
-            XCTAssertEqual(process.terminationReason, .exit)
-            XCTAssertEqual(process.terminationStatus, command.status)
-            XCTAssertTrue(try String(contentsOf: errors, encoding: .utf8).contains(command.message))
+            let diagnostics = try String(contentsOf: errors, encoding: .utf8)
+            XCTAssertEqual(process.terminationReason, .exit, diagnostics)
+            XCTAssertEqual(process.terminationStatus, command.status, diagnostics)
+            XCTAssertTrue(diagnostics.contains(command.message), diagnostics)
         }
         XCTAssertEqual(try Data(contentsOf: existing), bytes)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
@@ -1033,7 +1062,8 @@ final class CLITests: XCTestCase {
         try FileManager.default.copyItem(at: buildDirectory.appendingPathComponent("Clipato_Clipato.bundle"),
                                         to: resources.appendingPathComponent("Clipato_Clipato.bundle"))
         let info = try PropertyListSerialization.data(fromPropertyList: [
-            "CFBundleIdentifier": suite, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL"
+            "CFBundleIdentifier": suite, "CFBundleExecutable": "Clipato", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": AppVersion.number, "CFBundleVersion": AppVersion.build
         ], format: .xml, options: 0)
         try info.write(to: contents.appendingPathComponent("Info.plist"))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
