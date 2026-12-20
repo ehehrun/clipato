@@ -1,6 +1,6 @@
 export const site = {
   name: 'Clipato',
-  version: '0.1.0',
+  version: '0.2.1',
   downloadSize: '不到 5 MB',
   minimumMacOS: '14',
   releases: 'https://github.com/ehehrun/clipato/releases',
