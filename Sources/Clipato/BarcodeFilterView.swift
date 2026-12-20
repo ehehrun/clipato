@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct BarcodeFilterView: View {
@@ -25,54 +24,42 @@ struct BarcodeFilterView: View {
     }
 
     var body: some View {
+        let count = L("已检测 \(completed) / \(total) 张")
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(L("仅显示含有二维码或条形码的图片；动图只检测首帧。"))
-                    .consoleFont(12).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Text(L("已检测 \(completed) / \(total) 张"))
-                    .consoleFont(11).foregroundStyle(Palette.muted).monospacedDigit().fixedSize()
-            }
-            .padding(16)
-            Divider().overlay(Palette.line)
-            if matches.isEmpty {
-                VStack(spacing: 12) {
-                    if running {
-                        Text(L("正在检测…")).consoleFont(14, weight: .medium)
-                        ProgressView(value: total == 0 ? 0 : Double(completed) / Double(total))
-                            .frame(maxWidth: 280)
-                    } else if error != nil || !failures.isEmpty {
-                        Image(systemName: "exclamationmark.triangle").consoleFont(26)
-                        Text(L("检测未完成")).consoleFont(14, weight: .medium)
+            VStack(alignment: .leading, spacing: 14) {
+                if running {
+                    ScanProgressView(progress: total == 0 ? 0 : Double(completed) / Double(total), detail: count)
+                } else if matches.isEmpty && (error != nil || !failures.isEmpty) {
+                    ProcessingEmptyState(symbol: "exclamationmark.triangle", title: L("检测未完成"),
+                                         detail: count, color: Palette.warning)
+                } else {
+                    ScanResultsHeader(summary: L("找到 \(matches.count) 张含码图片"), count: count,
+                                      detail: L("仅显示含有二维码或条形码的图片；动图只检测首帧。"))
+                    if matches.isEmpty {
+                        ProcessingEmptyState(symbol: "barcode.viewfinder", title: L("未发现二维码或条形码"),
+                                             detail: L("已扫描的图片中没有识别到二维码或条形码。"))
                     } else {
-                        Image(systemName: "barcode.viewfinder").consoleFont(28)
-                        Text(L("未发现二维码或条形码")).consoleFont(14, weight: .medium)
-                        Text(L("已扫描的图片中没有识别到二维码或条形码。"))
-                            .consoleFont(12)
+                        ScanResultList(previewItems: { matches }) { previewURL in
+                            ForEach(matches, id: \.self) { url in
+                                ScanFileContent(library: library, url: url, asset: nil, previewURL: previewURL) {
+                                    Button(L("查看内容")) { contentsURL = url }
+                                        .buttonStyle(QuietButtonStyle()).fixedSize()
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .overlay(alignment: .bottom) { if url != matches.last { Divider() } }
+                            }
+                        }
                     }
                 }
-                .foregroundStyle(Palette.muted).padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(matches, id: \.self) { url in
-                            BarcodeFilterRow(library: library, url: url) { contentsURL = url }
-                        }
-                    }.padding(16)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if running {
-                    ProgressView(value: Double(completed) / Double(total)).padding(.horizontal, 16)
-                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24).padding(.vertical, 16)
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, systemImage: "exclamationmark.triangle.fill")
                     .consoleFont(12).foregroundStyle(Palette.warning).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.bottom, 12)
+                    .padding(.horizontal, 24).padding(.bottom, 14)
             }
             if !failures.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -87,7 +74,7 @@ struct BarcodeFilterView: View {
                             }
                         }.frame(maxHeight: 120)
                     } label: {
-                        Label(L("\(failures.count) 张图片识别失败"), systemImage: "exclamationmark.triangle")
+                        Label(L("\(failures.count) 张图片识别失败"), systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(Palette.warning)
                     }
                     .disclosureGroupStyle(FullRowDisclosureGroupStyle())
@@ -102,27 +89,23 @@ struct BarcodeFilterView: View {
                         }
                     }
                 }
-                .consoleFont(12).padding(.horizontal, 16).padding(.bottom, 12)
+                .consoleFont(12).padding(.horizontal, 24).padding(.bottom, 14)
             }
-            Divider().overlay(Palette.line)
-            HStack(spacing: 10) {
-                Text(L("找到 \(matches.count) 张含码图片"))
-                    .consoleFont(12, weight: .medium).foregroundStyle(Palette.muted)
-                Spacer(minLength: 8)
-                Button(running ? L("取消") : L("返回上一步"), action: model.returnToImageProcessingInput)
-                    .buttonStyle(QuietButtonStyle())
-                if !running {
-                    Button(L("重新检测")) { generation += 1 }.buttonStyle(QuietButtonStyle())
-                    if model.imageProcessingSource == .vault {
-                        Button(L("在保管箱中显示并选中")) { model.showBarcodeResultsInVault(matchedIDs) }
-                            .buttonStyle(AccentButtonStyle())
-                            .disabled(error != nil || (matches.isEmpty && !failures.isEmpty))
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    navigation.fixedSize()
+                    vaultButton.fixedSize()
                 }
-            }.padding(16)
+                VStack(alignment: .trailing, spacing: 8) {
+                    navigation
+                    vaultButton
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .processingFooter()
         }
         .background(Palette.background).foregroundStyle(Palette.foreground).tint(Palette.accent)
-        .focusEffectDisabled()
+        .environment(\.locale, LanguageSettings.shared.locale).focusEffectDisabled()
         .accessibilityIdentifier("barcode-filter-results")
         .task(id: generation) { if isActive { await scan() } }
         .onChange(of: isActive) { _, _ in if running { generation += 1 } }
@@ -134,6 +117,24 @@ struct BarcodeFilterView: View {
             if let contentsURL {
                 BarcodeContentsView(url: contentsURL, onClose: { self.contentsURL = nil })
             }
+        }
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 8) {
+            Button(running ? L("取消") : L("返回上一步"), action: model.returnToImageProcessingInput)
+            if !running {
+                Button(L("重新检测")) { generation += 1 }
+            }
+        }
+        .buttonStyle(QuietButtonStyle())
+    }
+
+    @ViewBuilder private var vaultButton: some View {
+        if !running, model.imageProcessingSource == .vault {
+            Button(L("在保管箱中显示并选中")) { model.showBarcodeResultsInVault(matchedIDs) }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(error != nil || (matches.isEmpty && !failures.isEmpty))
         }
     }
 
@@ -196,50 +197,5 @@ struct BarcodeFilterView: View {
         matchedIDs.subtract(removed.map(\.id))
         model.selected.subtract(removed.map(\.id))
         completed = min(completed, total)
-    }
-}
-
-private struct BarcodeFilterRow: View {
-    @ObservedObject var library: LibraryStore
-    let url: URL
-    let onViewContents: () -> Void
-    @State private var thumbnail: NSImage?
-    @State private var thumbnailError: String?
-    @State private var preview = false
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button { preview = true } label: {
-                Group {
-                    if let thumbnail {
-                        Image(nsImage: thumbnail).resizable().scaledToFit()
-                            .background(ImagePreviewSource(url: url, image: thumbnail))
-                    } else { Image(systemName: "photo").foregroundStyle(Palette.muted) }
-                }.frame(width: 96, height: 70).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help(L("预览"))
-            .background(SystemImagePreview(url: Binding(get: { preview ? url : nil }, set: { preview = $0 != nil })))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(url.lastPathComponent).consoleFont(12, weight: .medium).lineLimit(1).truncationMode(.middle)
-                Text(url.deletingLastPathComponent().path).consoleFont(11).foregroundStyle(Palette.muted)
-                    .lineLimit(1).truncationMode(.middle)
-                if let thumbnailError { Text(thumbnailError).consoleFont(11).foregroundStyle(Palette.warning) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button(L("查看内容"), action: onViewContents).buttonStyle(QuietButtonStyle())
-            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                Image(systemName: "folder")
-            }.buttonStyle(.borderless).help(L("在 Finder 中显示")).accessibilityLabel(L("在 Finder 中显示"))
-        }
-        .padding(12).background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { SurfaceBorder(cornerRadius: 8) }
-        .task(id: url) {
-            do {
-                let image = try await library.thumbnail(at: url)
-                try Task.checkCancellation()
-                thumbnail = image
-            } catch is CancellationError { return }
-            catch { thumbnailError = error.localizedDescription }
-        }
-        .onDisappear { thumbnail = nil; thumbnailError = nil; preview = false }
     }
 }

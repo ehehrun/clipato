@@ -14,24 +14,26 @@ struct GIFCompressionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    controls
-                    preview
-                    metrics
-                    if let error = compression.errorMessage {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .consoleFont(11).foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
+            GeometryReader { geometry in
+                let layout = geometry.size.width >= 900 * max(1, fontScale)
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        header
+                        layout {
+                            controls
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                .padding(14).processingCard()
+                            results
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                .padding(14).processingCard()
+                        }
                     }
+                    .padding(.horizontal, 24).padding(.vertical, 16)
                 }
-                .padding(24)
-                .frame(maxWidth: 960, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Divider()
-            footer
+            footer.processingFooter()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.background)
@@ -48,18 +50,28 @@ struct GIFCompressionView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(compression.isMovie ? L("视频转 GIF") : L("压缩 GIF")).consoleFont(17, weight: .semibold)
-            Text(compression.sourceURL.lastPathComponent).consoleFont(12).lineLimit(1).truncationMode(.middle)
-            Text(compression.isMovie ? L("将视频或所选片段转为 GIF；另存副本，原视频不变。")
-                 : L("保留动画时长、循环和透明度；另存副本，原文件不变。"))
-                .consoleFont(11).foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
+        ProcessingInputSummary(
+            symbol: compression.isMovie ? "film" : "livephoto",
+            title: compression.sourceURL.lastPathComponent,
+            detail: compression.isMovie ? L("将视频或所选片段转为 GIF；另存副本，原视频不变。")
+                : L("保留动画时长、循环和透明度；另存副本，原文件不变。")
+        )
+    }
+
+    private var results: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let error = compression.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .consoleFont(11).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            preview
+            metrics
         }
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 9) {
                 Toggle(L("指定宽高"), isOn: Binding(get: { compression.options.width != nil }, set: { enabled in
                     var options = compression.options
@@ -125,7 +137,9 @@ struct GIFCompressionView: View {
             }
             .disclosureGroupStyle(FullRowDisclosureGroupStyle())
         }
+        .toggleStyle(.checkbox)
         .pickerStyle(.menu)
+        .controlSize(.large)
         .textFieldStyle(.roundedBorder)
         .consoleFont(12)
         .disabled(closing)
@@ -197,7 +211,7 @@ struct GIFCompressionView: View {
 
     @ViewBuilder private var movieRangeControls: some View {
         Divider()
-        Text(L("视频片段")).consoleFont(12, weight: .medium)
+        Text(L("视频片段")).consoleFont(12, weight: .semibold)
         if let source = compression.sourceInfo {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) { movieStartField; movieEndField(duration: source.duration) }
@@ -258,27 +272,23 @@ struct GIFCompressionView: View {
                         .consoleFont(11).monospacedDigit().foregroundStyle(Palette.muted)
                 }
             }
-            ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Palette.card)
-                if let image = showingOriginal ? compression.sourceImage : compression.resultImage {
-                    GIFCompressionAnimation(image: image, isActive: isActive && !closing,
-                                            animates: !(showingOriginal && compression.isMovie),
-                                            accessibilityLabel: showingOriginal && compression.isMovie
-                                                ? L("原视频首帧") : L("GIF 动画预览"))
-                        .padding(12)
-                } else {
-                    VStack(spacing: 10) {
-                        if compression.isProcessing { ProgressView().controlSize(.small) }
-                        Image(systemName: "livephoto").consoleFont(26).foregroundStyle(Palette.muted)
-                        Text(compression.isProcessing ? L("正在生成 GIF 预览…")
-                             : compression.isCancelled ? L("压缩已取消") : L("暂无压缩预览"))
-                            .consoleFont(12).foregroundStyle(Palette.muted)
+            RoundedRectangle(cornerRadius: 7).fill(Palette.canvas)
+                .frame(height: 300 * max(1, fontScale))
+                .overlay {
+                    if let image = showingOriginal ? compression.sourceImage : compression.resultImage {
+                        GIFCompressionAnimation(image: image, isActive: isActive && !closing,
+                                                animates: !(showingOriginal && compression.isMovie),
+                                                accessibilityLabel: showingOriginal && compression.isMovie
+                                                    ? L("原视频首帧") : L("GIF 动画预览"))
+                            .padding(12)
+                    } else if compression.isProcessing {
+                        ProgressView(L("正在生成 GIF 预览…")).controlSize(.small).consoleFont(12)
+                    } else {
+                        ProcessingEmptyState(symbol: "livephoto",
+                                             title: compression.isCancelled ? L("压缩已取消") : L("暂无压缩预览"))
                     }
-                    .padding(24)
                 }
-            }
-            .frame(height: 300 * max(1, fontScale))
-            .overlay { SurfaceBorder(cornerRadius: 10) }
+                .overlay { SurfaceBorder(cornerRadius: 7) }
             if compression.isProcessing { ProgressView(value: compression.progress) }
         }
     }
@@ -334,6 +344,20 @@ struct GIFCompressionView: View {
     }
 
     private var footer: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                navigation.fixedSize()
+                Spacer(minLength: 0)
+                saveButton.fixedSize()
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                navigation.frame(maxWidth: .infinity, alignment: .leading)
+                saveButton
+            }
+        }
+    }
+
+    private var navigation: some View {
         HStack(spacing: 12) {
             Button(L("返回上一步")) {
                 closing = true
@@ -351,17 +375,16 @@ struct GIFCompressionView: View {
                        action: compression.retry).buttonStyle(QuietButtonStyle())
                     .disabled(closing)
             }
-            Spacer(minLength: 12)
-            Button(compression.isMovie ? L("另存 GIF…") : L("另存压缩副本…")) {
-                if let output = compression.outputURL { onSave(output) }
-            }
-            .buttonStyle(AccentButtonStyle())
-            .disabled(!compression.canSave || closing)
-            .accessibilityIdentifier("gif-compression-save")
         }
-        .consoleFont(12)
-        .padding(.horizontal, 24).padding(.vertical, 14)
-        .background(Palette.card)
+    }
+
+    private var saveButton: some View {
+        Button(compression.isMovie ? L("另存 GIF…") : L("另存压缩副本…")) {
+            if let output = compression.outputURL { onSave(output) }
+        }
+        .buttonStyle(AccentButtonStyle())
+        .disabled(!compression.canSave || closing)
+        .accessibilityIdentifier("gif-compression-save")
     }
 }
 

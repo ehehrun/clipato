@@ -65,6 +65,23 @@ final class GIFCompressionRouteTests: XCTestCase {
         XCTAssertNil(model.batchExportMode)
     }
 
+    func testCompressingFolderWithOneGIFReturnsToTheOriginalFolderPicker() async throws {
+        let model = try await makeModel()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let gif = try makeGIF(in: folder)
+        model.selectImageProcessing(.compress)
+        model.addProcessingSources([folder])
+        try await model.startProcessingInputs()
+        XCTAssertEqual(model.imageProcessingRoute, .gifCompression)
+        XCTAssertEqual(model.gifCompression?.sourceURL, gif)
+        model.returnToImageProcessingInput()
+        XCTAssertEqual(model.imageProcessingRoute, .sourceSelection(.tool(.compress)))
+        XCTAssertEqual(model.processingInputs, [folder])
+        await model.cancelExportAndWait()
+    }
+
     func testInvalidAndMultipleGIFInputsDoNotReplaceTheCurrentSourceChoice() async throws {
         let model = try await makeModel()
         let library = try XCTUnwrap(model.library)

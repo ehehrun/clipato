@@ -5,6 +5,86 @@ import XCTest
 
 @MainActor
 final class ShortcutTests: XCTestCase {
+    func testMenuTrackingDispatchesQueuedCaptureKeysOnceBeforeMenuCloses() throws {
+        let manager = try captureShortcutManager()
+        var received: [ShortcutAction] = []
+        manager.start(actions: [
+            .captureRegion: { received.append(.captureRegion) },
+            .toggleRecording: { received.append(.toggleRecording) },
+            .toggleGIFRecording: { received.append(.toggleGIFRecording) }
+        ])
+        XCTAssertTrue(manager.errors.isEmpty, "\(manager.errors)")
+        let menu = NSMenu()
+        let center = NotificationCenter.default
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        center.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        XCTAssertTrue(manager.trackingMenu === menu)
+
+        // The three bindings register in ShortcutAction order. Only post to this process's Carbon queue.
+        let foreign = try hotKeyEvent(id: 1, signature: 0x54455354)
+        defer { ReleaseEvent(foreign) }
+        let queue = GetMainEventQueue()
+        XCTAssertEqual(PostEventToQueue(queue, foreign, EventPriority(kEventPriorityStandard)), noErr)
+        // An obsolete ID ahead of the live registrations must not block the rest of the queue.
+        for id: UInt32 in [42, 1, 2, 3] {
+            let event = try hotKeyEvent(id: id)
+            defer { ReleaseEvent(event) }
+            XCTAssertEqual(PostEventToQueue(queue, event, EventPriority(kEventPriorityStandard)), noErr)
+        }
+        RunLoop.main.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: 0.03))
+        XCTAssertEqual(received, [.captureRegion, .toggleRecording, .toggleGIFRecording])
+        XCTAssertEqual(RemoveEventFromQueue(queue, foreign), noErr)
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        XCTAssertNil(manager.trackingMenu)
+        RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.03))
+        XCTAssertEqual(received.count, 3)
+    }
+
+    func testDispatcherWorksWithoutLocalMenuAndDisablingCancelsPendingAction() throws {
+        let manager = try captureShortcutManager()
+        var received = 0
+        manager.start(actions: [.captureRegion: { received += 1 }])
+        XCTAssertTrue(manager.errors.isEmpty, "\(manager.errors)")
+        let event = try hotKeyEvent(id: 1)
+        defer { ReleaseEvent(event) }
+        for mode in [RunLoop.Mode.default, .eventTracking] {
+            let previous = received
+            XCTAssertEqual(SendEventToEventTarget(event, GetEventDispatcherTarget()), noErr)
+            RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.03))
+            XCTAssertEqual(received, previous + 1)
+        }
+        XCTAssertEqual(SendEventToEventTarget(event, GetEventDispatcherTarget()), noErr)
+        manager.setEnabled(false)
+        RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.03))
+        XCTAssertEqual(received, 2)
+    }
+
+    private func captureShortcutManager() throws -> ShortcutManager {
+        _ = NSApplication.shared
+        let defaults = isolatedDefaults()
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        let bindings: [ShortcutAction: GlobalShortcut] = [
+            .captureRegion: try GlobalShortcut(keyCode: UInt32(kVK_F18), modifiers: modifiers),
+            .toggleRecording: try GlobalShortcut(keyCode: UInt32(kVK_F19), modifiers: modifiers),
+            .toggleGIFRecording: try GlobalShortcut(keyCode: UInt32(kVK_F20), modifiers: modifiers)
+        ]
+        defaults.set(try JSONEncoder().encode(bindings), forKey: "FrameVault.shortcuts")
+        defaults.set(true, forKey: "FrameVault.fixedCaptureShortcutAdded")
+        defaults.set(true, forKey: "FrameVault.gifRecordingShortcutMigrated")
+        return ShortcutManager(defaults: defaults)
+    }
+
+    private func hotKeyEvent(id: UInt32, signature: OSType = 0x46565348) throws -> EventRef {
+        var event: EventRef?
+        XCTAssertEqual(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                                   GetCurrentEventTime(), 0, &event), noErr)
+        let result = try XCTUnwrap(event)
+        var identifier = EventHotKeyID(signature: signature, id: id)
+        XCTAssertEqual(SetEventParameter(result, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                         MemoryLayout<EventHotKeyID>.size, &identifier), noErr)
+        return result
+    }
+
     func testFirstLaunchDefaultsDoNotRegisterGlobalKeys() throws {
         let defaults = isolatedDefaults()
         let manager = ShortcutManager(defaults: defaults)

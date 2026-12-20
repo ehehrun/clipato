@@ -868,6 +868,32 @@
 "录屏目录包含多个 MP4 文件，无法确定原视频：%@" = "The recording folder contains multiple MP4 files, so the original video cannot be identified: %@";
 "前缀不能包含 /、: 或控制字符。" = "The prefix cannot contain /, :, or control characters.";
 "查找重复文件" = "Find Duplicate Files";
+"添加图片" = "Add Images";
+"添加文件夹" = "Add Folders";
+"包含子文件夹" = "Include Subfolders";
+"拖入一个 GIF 或视频" = "Drop a GIF or Video Here";
+"拖入一张图片" = "Drop One Image Here";
+"拖入图片或文件夹" = "Drop Images or Folders Here";
+"只比较文件内容完全相同的图片，不会导入保管箱。" = "Only images with identical file contents are grouped together. Nothing is imported into the Vault.";
+"扫描范围" = "Scan Scope";
+"从列表移除" = "Remove from List";
+"清空列表" = "Clear List";
+"正在读取文件夹…" = "Reading folders…";
+"请选择图片或文件夹。" = "Choose images or folders.";
+"批量选择" = "Batch Select";
+"文件名包含" = "Name Contains";
+"文件名后缀" = "Name Ends With";
+"扩展名" = "File Extension";
+"输入关键词" = "Enter a keyword";
+"勾选匹配项" = "Select Matches";
+"每组至少保留一份" = "Keep at least one file per group";
+"保留此项" = "Keep This File";
+"保留" = "Keep";
+"副本共 %@" = "Copies total %@";
+"%lld 组重复文件" = "Duplicate groups: %lld";
+"已检测 %lld 项" = "Scanned: %lld";
+"已选 %lld 项 · %@" = "%lld selected · %@";
+"清理完成" = "Cleanup Complete";
 "查找相似图片" = "Find Similar Images";
 "检测已选 %lld 项" = "Scan %lld Selected Items";
 "检测当前列表 %lld 项" = "Scan %lld Items in the Current List";
@@ -882,7 +908,7 @@
 "检测未完成" = "Scan Not Completed";
 "检测结果" = "Scan Results";
 "勾选重复副本" = "Select Duplicate Copies";
-"每组保留列表中第一项，勾选其余副本；移入废纸篓前仍需确认。" = "Keeps the first item in each group and selects the remaining copies. Moving them to Trash still requires confirmation.";
+"优先保留文件名不带括号的第一项，勾选其余副本。移入废纸篓前仍需确认。" = "Keeps the first file in each group whose name has no parentheses, if available, and selects the remaining copies. Moving them to Trash still requires confirmation.";
 "重新检测" = "Scan Again";
 "将选中的 %lld 项移入系统废纸篓？" = "Move the %lld selected items to Trash?";
 "所选内容涉及 %lld 个收藏夹，移入废纸篓后将从这些收藏夹中一并移除。" = "The selected items belong to %lld collections. Moving them to Trash will also remove them from those collections.";
@@ -1024,6 +1050,7 @@
 "请至少选择 %lld 张图片。" = "Select %lld or more images.";
 
 "资料库" = "Library";
+"切换工具" = "Switch Tool";
 "工具" = "Tools";
 "参数设置" = "Options";
 

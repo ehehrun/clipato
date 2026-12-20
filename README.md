@@ -210,6 +210,8 @@ The Vault and Recordings also offer an **All / Unfiled** filter. Unfiled shows m
 
 ### Select items and preview images
 
+The Vault and collections use macOS Quick Look, the same preview you open by pressing Space in Finder.
+
 | Action | Result |
 | --- | --- |
 | Click | Select one item; click the only selected item again to deselect it |
@@ -220,7 +222,7 @@ The Vault and Recordings also offer an **All / Unfiled** filter. Unfiled shows m
 | Press `←` / `→` in the preview | Move to the previous or next image in the current list order |
 | Press Space or `Esc` in the preview | Close the image preview |
 
-The image preview supports zooming, 100% actual pixels, and fitting to the window. When supported by the system, Live Text lets you select and copy text in images. Recognition depends on the image, language, and system support.
+You can also click an image thumbnail in duplicate, similar image, QR code, or barcode results to open Quick Look. Available controls depend on your macOS version and the file format.
 
 ### Organize media with collections
 
@@ -245,9 +247,9 @@ When you manually move collected media to Trash, the confirmation identifies the
 
 Compression, resizing, format conversion, and grid slicing use this workflow. Batch renaming and detection are described below.
 
-1. Open **Image Processing** in the sidebar and choose a tool.
-2. Under **Choose Image Source**, select **External Images** or **Screenshot Vault**.
-3. Select your images, adjust the settings, and review the preview or output plan. Use the breadcrumbs or **Back** to change your selection.
+1. Open **Image Processing** in the sidebar and choose a tool. Click the tool name at the top to switch tools. If the new tool accepts the current selection, external images and folders stay in their original order.
+2. Add or drop images into the tool, or click **Choose from Vault**. Compression, resizing, conversion, renaming and scanning also accept multiple folders, with an option to include subfolders. External files stay outside the Vault.
+3. Open **Options**, **Rename Preview** or **Start Scan**. To edit the inputs, use **Back** or choose **Choose Source** from the tool menu. Grid slicing and GIF or video conversion take one file at a time. Drop a new file to replace the current selection.
 4. Click **Choose Location and Export…** to save the results.
 
 Compression, resizing, format conversion, and grid slicing create new files and retain the originals. **Batch Rename changes the selected filenames directly**, including external files. Review the naming preview before applying it.
@@ -282,7 +284,7 @@ For example, naming JPG images with the prefix `Trip_`, a starting number of `1`
 
 ### QR codes and barcodes
 
-Open **Image Processing → QR Code / Barcode Filter** and select one or more **External Images** or **Screenshot Vault** images. Detection runs locally, one image at a time, and shows only matching images. Preview a result, reveal its file in Finder, or choose **View Contents**. Animated images use only their first frame.
+Open **Image Processing → QR Code / Barcode Filter** and add images or folders, or click **Choose from Vault**. Detection runs locally, one image at a time, and shows only matching images. Preview a result, reveal its file in Finder, or choose **View Contents**. Animated images use only their first frame.
 
 Missing, damaged, or oversized images are listed separately with their filenames and failure reasons while the remaining images continue scanning. Failed files are not treated as having no codes, and their files and index records are unchanged. Valid matches can still be returned to the vault.
 
@@ -294,14 +296,20 @@ You can also right-click a single image in the vault or a collection and choose 
 
 ### Find duplicate files and similar images
 
-Open **Image Processing → Find Duplicates and Similar Images**, then choose a detection method and image source. To check complete videos, first select at least two complete videos in Recordings or a collection, then open the **Find Duplicates and Similar Images** menu at the top, marked by overlapping squares, and choose **Find Duplicate Files**.
+In **Image Processing**, select a tool under **Image Scanning and Recognition**, then add images or folders. To check complete videos, first select at least two complete videos in Recordings or a collection, then open the **Find Duplicates and Similar Images** menu at the top, marked by overlapping squares, and choose **Find Duplicate Files**.
 
 | Detection method | Supported media | Purpose |
 | --- | --- | --- |
 | Find Duplicate Files | Images and complete videos | Find files with identical contents, even if their filenames differ |
 | Find Similar Images | Images | Find candidates that differ in quality or dimensions, or contain part of another image |
 
-Detection does not delete anything automatically. Preview each group, select unwanted items, then click **Move to Trash** and confirm. Similarity results are candidates; you decide which items to keep.
+In **Find Duplicate Files**, add or drop multiple images and folders, or choose images from the Vault. Subfolders are included by default. Overlapping locations are scanned once. External files stay outside the Vault. The scan compares file contents across JPEG, PNG, GIF, WebP, HEIC, AVIF, TIFF, BMP, SVG, PSD, camera RAW and other image formats. Thumbnail support depends on the system decoder.
+
+After a scan, Clipato preselects duplicates with paired parentheses in their filenames, such as `Photo(1).jpg` or `Photo（copy）.jpg`. If every name in a group contains parentheses, the first file stays unselected. If none do, the whole group stays unselected.
+
+**Select Duplicate Copies** keeps the first file in each group without parentheses when available and selects the rest. You can also select by keyword, filename ending such as `-copy`, or extension such as `.jpg`. If every file matches, the first one stays unselected. Choose **Keep This File** to keep a specific file and select the rest of its group.
+
+Review the paths, selected count and size, then click **Move to Trash** and confirm. Clipato checks the files again before moving them and keeps at least one copy per duplicate group. Review similar images individually.
 
 ## Exporting and sharing
 
@@ -470,7 +478,7 @@ File size depends on the format, image contents, and encoding quality. PNG prese
 
 - System audio is available only for full-video recording on macOS 27 or later. Keyframes and GIF recordings are silent, and microphone recording is not supported. Capture and recording areas cannot span multiple displays.
 - Image processing and similarity detection use only the first frame of animated images.
-- Live Text depends on system support. Text search across the entire Vault is not currently available.
+- Searching for text inside images across the entire Vault is not currently available.
 - Similarity detection requires human review. Stitching screenshots with complex content may need manual adjustments.
 
 ## License

@@ -90,7 +90,10 @@ final class GIFMovieConversionTests: XCTestCase {
         let model = try await appModel()
         let library = try XCTUnwrap(model.library)
 
-        try model.prepareExternalImages([source], for: .gifCompression)
+        model.selectImageProcessingSource(.gifCompression)
+        XCTAssertTrue(model.addProcessingSources([source]))
+        XCTAssertFalse(model.addProcessingSources([source.deletingLastPathComponent()]))
+        try await model.startProcessingInputs()
 
         XCTAssertEqual(model.section, .imageProcessing)
         XCTAssertEqual(model.imageProcessingRoute, .gifCompression)
@@ -104,6 +107,7 @@ final class GIFMovieConversionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), original)
         model.returnToImageProcessingInput()
         XCTAssertEqual(model.imageProcessingRoute, .sourceSelection(.gifCompression))
+        XCTAssertEqual(model.processingInputs, [source])
         XCTAssertNil(model.gifCompression)
         await model.cancelExportAndWait()
     }

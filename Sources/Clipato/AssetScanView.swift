@@ -1,9 +1,10 @@
 import AppKit
 import Darwin
 import ClipatoCore
+import QuickLook
 import SwiftUI
 
-enum AssetScanMode: Hashable {
+enum AssetScanMode: Hashable, Sendable {
     case duplicates, similarImages, barcodes
 
     var title: String {
@@ -138,6 +139,8 @@ struct AssetScanView: View {
     @State private var removed: Set<URL> = []
     @State private var removedAssets: Set<CollectionAsset> = []
     @State private var running = true
+    @State private var discovering = false
+    @State private var scannedCount = 0
     @State private var progress = 0.0
     @State private var generation = 0
     @State private var error: String?
@@ -160,42 +163,24 @@ struct AssetScanView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 16) {
-                Text(mode == .duplicates
-                     ? L("按文件大小、头尾信息及完整 SHA-256 检查，只有字节完全相同才归为重复。")
-                     : L("比较图片首帧，识别画质差异和裁剪包含；请查看图片后决定是否移入废纸篓。"))
-                    .consoleFont(12).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(L("\(assets.count + externalURLs.count) 项")).consoleFont(11, weight: .medium)
-                    .foregroundStyle(Palette.muted).fixedSize()
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(Palette.card, in: Capsule())
-            }
-            .padding(.horizontal, 24).padding(.vertical, 18)
-            Rectangle().fill(Palette.line).frame(height: 1)
             Group {
                 if running {
-                    VStack(spacing: 14) {
-                        Text(L("正在检测…")).consoleFont(14, weight: .medium)
-                        ProgressView(value: progress).frame(maxWidth: 320)
-                    }
-                    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("asset-scan-running")
+                    ScanProgressView(progress: discovering ? nil : progress)
                 } else if error != nil, candidateCount == 0 {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle").consoleFont(26)
-                        Text(L("检测未完成")).consoleFont(14, weight: .medium)
-                    }
-                    .foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProcessingEmptyState(symbol: "exclamationmark.triangle", title: L("检测未完成"), color: Palette.warning)
+                } else if mode == .duplicates {
+                    DuplicateResultsView(library: library, groups: duplicateGroups, assets: assetsByURL,
+                                         scannedCount: scannedCount, removedCount: removed.count, selected: $selected)
+                        .disabled(model.scanDeletionInProgress)
                 } else {
-                    results.disabled(model.scanDeletionInProgress)
+                    similarResults.disabled(model.scanDeletionInProgress)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24).padding(.vertical, 16)
             if let error {
-                Text(error).consoleFont(12).foregroundStyle(.red)
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .consoleFont(12).foregroundStyle(Palette.warning)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 24).padding(.bottom, 14)
@@ -218,108 +203,87 @@ struct AssetScanView: View {
     }
 
     private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) {
-                selectionControls.fixedSize()
-                Spacer(minLength: 0)
-                scanControls.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                selectionControls
-                HStack {
-                    Spacer(minLength: 0)
-                    scanControls
+        Group {
+            if model.scanDeletionInProgress {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L("移入废纸篓")).consoleFont(12, weight: .medium)
+                    Spacer()
+                    Button(L("取消")) { deletionTask?.cancel() }.buttonStyle(QuietButtonStyle())
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        selectionControls.fixedSize()
+                        Spacer(minLength: 0)
+                        scanControls.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        selectionControls
+                        HStack {
+                            Spacer(minLength: 0)
+                            scanControls
+                        }
+                    }
                 }
             }
         }
-        .disabled(model.scanDeletionInProgress)
-        .padding(.horizontal, 24).padding(.vertical, 14)
-        .background(Palette.card)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .processingFooter()
     }
 
     private var selectionControls: some View {
         HStack(spacing: 10) {
-            if model.scanDeletionInProgress { ProgressView().controlSize(.small) }
-            if !running, mode == .duplicates, duplicateGroups.contains(where: { $0.urls.filter { !removed.contains($0) }.count >= 2 }) {
-                Button(L("勾选重复副本")) {
-                    selected = Set(duplicateGroups.flatMap { $0.urls.filter { !removed.contains($0) }.dropFirst() })
-                }
-                .buttonStyle(QuietButtonStyle())
-                .help(L("每组保留列表中第一项，勾选其余副本；移入废纸篓前仍需确认。"))
-            }
             if !selected.isEmpty {
                 Button(L("取消选择")) { selected = [] }.buttonStyle(QuietButtonStyle())
-                Text(L("已选 \(selected.count) 项")).consoleFont(11).foregroundStyle(Palette.muted)
+                let bytes = selected.reduce(Int64(0)) { $0 + fileValues[$1]!.st_size }
+                let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                Text(L("已选 \(selected.count) 项 · \(size)")).consoleFont(12, weight: .medium)
+            } else if mode == .duplicates, !duplicateGroups.isEmpty {
+                Label(L("每组至少保留一份"), systemImage: "checkmark.shield")
+                    .consoleFont(11).foregroundStyle(Palette.muted)
             }
         }
     }
 
     private var scanControls: some View {
         HStack(spacing: 8) {
-            Button(running ? L("取消") : L("返回上一步")) {
-                if running { model.selectAssetScan(mode) }
-                else { model.returnToImageProcessingInput() }
-            }
+            Button(running ? L("取消") : L("返回上一步"), action: model.returnToImageProcessingInput)
                 .buttonStyle(QuietButtonStyle())
             if !running {
                 Button(L("重新检测")) { generation += 1 }.buttonStyle(QuietButtonStyle())
+                Button(role: .destructive) { confirmTrash = true } label: {
+                    Label(L("移入废纸篓"), systemImage: "trash")
+                }
+                .buttonStyle(QuietButtonStyle()).disabled(selected.isEmpty)
             }
-            Button(role: .destructive) { confirmTrash = true } label: {
-                Label(L("移入废纸篓"), systemImage: "trash")
-            }
-            .buttonStyle(QuietButtonStyle()).disabled(selected.isEmpty || running)
         }
     }
 
-    private var results: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(mode == .duplicates ? L("找到 \(candidateCount) 组候选") : L("找到 \(candidateCount) 对候选"))
-                    .consoleFont(12, weight: .medium)
-                    .accessibilityIdentifier("asset-scan-summary")
-                Spacer()
-                if !removed.isEmpty {
-                    Text(L("已移入废纸篓 \(removed.count) 项")).consoleFont(11).foregroundStyle(Palette.muted)
-                }
-            }
-            .padding(.horizontal, 24).padding(.top, 18)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if candidateCount == 0 {
-                        Text(mode == .duplicates ? L("未发现重复文件") : L("未发现相似图片"))
-                            .consoleFont(12).foregroundStyle(Palette.muted)
-                            .frame(maxWidth: .infinity, minHeight: 250)
-                    } else if mode == .duplicates {
-                        ForEach(Array(duplicateGroups.enumerated()), id: \.offset) { index, group in
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(L("第 \(index + 1) 组 · 完全相同")).consoleFont(12, weight: .medium)
-                                Text("SHA-256 · \(group.sha256)").consoleFont(10, design: .monospaced)
-                                    .foregroundStyle(Palette.muted).textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                ForEach(group.urls, id: \.self) { fileRow($0) }
-                            }.padding(12).background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay { SurfaceBorder(cornerRadius: 8) }
+    private var similarResults: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ScanResultsHeader(summary: L("找到 \(candidateCount) 对候选"),
+                              count: removed.isEmpty ? L("已检测 \(scannedCount) 项") : L("已移入废纸篓 \(removed.count) 项"),
+                              detail: L("比较图片首帧，识别画质差异和裁剪包含；请查看图片后决定是否移入废纸篓。"))
+            if similarMatches.isEmpty {
+                ProcessingEmptyState(symbol: "photo.on.rectangle.angled", title: L("未发现相似图片"))
+            } else {
+                ScanResultList(previewItems: { Self.similarPreviewURLs(in: similarMatches, excluding: removed) }) { previewURL in
+                    ForEach(similarMatches.indices, id: \.self) { [similarMatches] index in
+                        let match = similarMatches[index]
+                        HStack {
+                            Text(matchTitle(match)).consoleFont(12, weight: .semibold)
+                            Spacer()
+                            Text(match.score, format: .percent.precision(.fractionLength(0)))
+                                .consoleFont(11).monospacedDigit().foregroundStyle(Palette.accent)
                         }
-                    } else {
-                        ForEach(Array(similarMatches.enumerated()), id: \.offset) { _, match in
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack {
-                                    Text(matchTitle(match)).consoleFont(12, weight: .medium)
-                                    Spacer()
-                                    Text(match.score, format: .percent.precision(.fractionLength(0)))
-                                        .consoleFont(11).monospacedDigit().foregroundStyle(Palette.muted)
-                                }
-                                fileRow(match.first)
-                                fileRow(match.second)
-                            }.padding(12).background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay { SurfaceBorder(cornerRadius: 8) }
-                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Palette.accent.opacity(0.05))
+                        fileRow(match.first, previewURL: previewURL)
+                        Divider()
+                        fileRow(match.second, previewURL: previewURL)
                     }
                 }
-                .padding(.horizontal, 24).padding(.bottom, 20)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityIdentifier("asset-scan-results")
     }
@@ -332,17 +296,28 @@ struct AssetScanView: View {
         }
     }
 
-    @ViewBuilder private func fileRow(_ url: URL) -> some View {
+    static func similarPreviewURLs(in matches: [ImageSimilarityMatch], excluding removed: Set<URL>) -> [URL] {
+        // One file can appear in several pairs. Quick Look identifies the current item by URL.
+        var seen = removed
+        var urls: [URL] = []
+        for match in matches {
+            if seen.insert(match.first).inserted { urls.append(match.first) }
+            if seen.insert(match.second).inserted { urls.append(match.second) }
+        }
+        return urls
+    }
+
+    @ViewBuilder private func fileRow(_ url: URL, previewURL: Binding<URL?>) -> some View {
         if removed.contains(url) {
             HStack {
                 Image(systemName: "trash")
                 Text(url.lastPathComponent).strikethrough().lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Text(L("已移入废纸篓"))
-            }.consoleFont(11).foregroundStyle(Palette.muted).padding(.vertical, 8)
+            }.consoleFont(11).foregroundStyle(Palette.muted).padding(.horizontal, 14).padding(.vertical, 8)
         } else {
             ScanFileRow(library: library, url: url, asset: assetsByURL[url], bytes: fileValues[url]!.st_size,
-                        selected: Binding(get: { selected.contains(url) }, set: {
+                        previewURL: previewURL, selected: Binding(get: { selected.contains(url) }, set: {
                             if $0 { selected.insert(url) } else { selected.remove(url) }
                         }))
         }
@@ -358,9 +333,17 @@ struct AssetScanView: View {
         fileValues = [:]
         checksums = [:]
         do {
-            let images = Dictionary(uniqueKeysWithValues: library.images.map { ($0.id, $0) })
-            let videos = Set(library.videos)
-            var urls = externalURLs.filter { !removed.contains($0) }
+            let images = assets.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: library.images.map { ($0.id, $0) })
+            let videos: Set<URL> = assets.isEmpty ? [] : Set(library.videos)
+            var urls: [URL]
+            if mode == .duplicates, model.imageProcessingSource == .files, !model.duplicateSources.isEmpty {
+                discovering = true
+                defer { discovering = false }
+                urls = try await model.discoverDuplicateFiles()
+                removed.removeAll()
+            } else {
+                urls = externalURLs.filter { !removed.contains($0) }
+            }
             var references: [URL: CollectionAsset] = [:]
             for asset in assets {
                 if removedAssets.contains(asset) { continue }
@@ -402,16 +385,19 @@ struct AssetScanView: View {
                 }
                 for url in scanURLs { try Task.checkCancellation(); try validateScannedFile(at: url, against: values[url]!) }
                 let candidates = matchedURLs.union(groups.flatMap(\.urls))
-                return (groups, matches, values.filter { candidates.contains($0.key) }, checksums)
+                let initialSelection = DuplicateSelection.matching(in: groups, rule: .parenthesized, query: "")
+                return (groups, matches, values.filter { candidates.contains($0.key) }, checksums, initialSelection)
             }
-            let (groups, matches, values, hashes) = try await withTaskCancellationHandler(operation: {
+            let (groups, matches, values, hashes, initialSelection) = try await withTaskCancellationHandler(operation: {
                 try await worker.value
             }, onCancel: { worker.cancel() })
             try Task.checkCancellation()
+            scannedCount = scanURLs.count
             duplicateGroups = groups
             similarMatches = matches
             fileValues = values
             checksums = hashes
+            selected = initialSelection
         } catch is CancellationError {
             return
         } catch { self.error = assetScanErrorDescription(error) }
@@ -419,23 +405,45 @@ struct AssetScanView: View {
     }
 
     private func trashSelection() {
+        guard !model.scanDeletionInProgress, !running, !selected.isEmpty else { return }
+        guard mode != .duplicates || DuplicateSelection.canTrash(selected, in: duplicateGroups) else {
+            error = L("每组至少保留一份")
+            return
+        }
         model.scanDeletionInProgress = true
         error = nil
         deletionTask = Task { @MainActor in
-            defer { model.scanDeletionInProgress = false; deletionTask = nil }
+            defer {
+                if mode == .duplicates {
+                    duplicateGroups = duplicateGroups.compactMap { group in
+                        let live = group.urls.filter { !removed.contains($0) }
+                        guard live.count > 1 else { return nil }
+                        return DuplicateFileGroup(urls: live, fileSize: group.fileSize, sha256: group.sha256)
+                    }
+                }
+                model.scanDeletionInProgress = false
+                deletionTask = nil
+            }
             do {
                 let urls = selected.sorted { $0.path < $1.path }
                 let verification: [DuplicateFileGroup]
                 if mode == .duplicates {
-                    verification = duplicateGroups.filter { $0.urls.contains(where: selected.contains) }.map {
-                        DuplicateFileGroup(urls: $0.urls.filter { !removed.contains($0) }, fileSize: $0.fileSize, sha256: $0.sha256)
-                    }
+                    verification = duplicateGroups.filter { $0.urls.contains(where: selected.contains) }
                 } else {
                     let pairs = similarMatches.filter { selected.contains($0.first) || selected.contains($0.second) }
                     let involved = Set(pairs.flatMap { [$0.first, $0.second] }).subtracting(removed)
                     verification = involved.map {
                         DuplicateFileGroup(urls: [$0], fileSize: fileValues[$0]!.st_size, sha256: checksums[$0]!)
                     }
+                }
+                if model.imageProcessingSource == .files {
+                    defer {
+                        let moved = Set(urls).subtracting(model.externalScanURLs)
+                        removed.formUnion(moved)
+                        selected.subtract(moved)
+                    }
+                    try await model.trashScannedFiles(urls, groups: verification, values: fileValues)
+                    return
                 }
                 let required = Set(verification.flatMap(\.urls))
                 let values = fileValues
@@ -452,11 +460,7 @@ struct AssetScanView: View {
                     for url in related { try validateScannedFile(at: url, against: fileValues[url]!) }
                     do {
                         defer { recordRemovedFiles(batch) }
-                        if externalURLs.isEmpty {
-                            try model.trashScannedAssets(batch.map { (assetsByURL[$0]!, $0) })
-                        } else {
-                            try model.trashScannedFiles(batch)
-                        }
+                        try model.trashScannedAssets(batch.map { (assetsByURL[$0]!, $0) })
                     }
                     await Task.yield()
                     try Task.checkCancellation()
@@ -471,13 +475,7 @@ struct AssetScanView: View {
         let images = Set(library.images.map(\.id))
         let videos = Set(library.videos)
         for url in urls {
-            guard let asset = assetsByURL[url] else {
-                if !model.externalScanURLs.contains(url) {
-                    removed.insert(url)
-                    selected.remove(url)
-                }
-                continue
-            }
+            let asset = assetsByURL[url]!
             let exists: Bool
             switch asset {
             case .image(let id): exists = images.contains(id)
@@ -493,41 +491,140 @@ struct AssetScanView: View {
     }
 }
 
-private struct ScanFileRow: View {
-    @ObservedObject var library: LibraryStore
+struct ScanProgressView: View {
+    let progress: Double?
+    var detail: String?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(progress == nil ? L("正在读取文件夹…") : L("正在检测…"))
+                .consoleFont(14, weight: .medium)
+            if let progress {
+                ProgressView(value: progress).frame(maxWidth: 320)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            if let detail {
+                Text(detail).consoleFont(11).foregroundStyle(Palette.muted).monospacedDigit()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("asset-scan-running")
+    }
+}
+
+struct ScanResultsHeader: View {
+    let summary: String
+    let count: String
+    var highlight: String?
+    var detail: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(summary).consoleFont(12, weight: .semibold)
+                    .accessibilityIdentifier("asset-scan-summary")
+                if let highlight {
+                    Text(highlight).consoleFont(12, weight: .medium).foregroundStyle(Palette.accent)
+                }
+                Spacer(minLength: 0)
+                Text(count).consoleFont(11).foregroundStyle(Palette.muted).monospacedDigit()
+            }
+            if let detail {
+                Text(detail).consoleFont(11).foregroundStyle(Palette.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ScanResultList<Content: View>: View {
+    let previewItems: () -> [URL]
+    @ViewBuilder let content: (Binding<URL?>) -> Content
+    @State private var previewURL: URL?
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) { content($previewURL) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .processingCard()
+        .quickLookPreview($previewURL, in: previewURL == nil ? [] : previewItems())
+        .onChange(of: isEnabled) { if !isEnabled { previewURL = nil } }
+        .onDisappear { previewURL = nil }
+    }
+}
+
+struct ScanFileRow: View {
+    let library: LibraryStore
     let url: URL
     let asset: CollectionAsset?
     let bytes: Int64
+    @Binding var previewURL: URL?
     @Binding var selected: Bool
-    @State private var thumbnail: NSImage?
-    @State private var thumbnailError: String?
-    @State private var showPreview = false
-    private var isImage: Bool {
-        guard let asset else { return true }
-        if case .image = asset { return true }
-        return false
-    }
+    var kept = false
+    var keep: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
             Toggle(L("选择文件"), isOn: $selected).toggleStyle(.checkbox).labelsHidden()
                 .accessibilityLabel(url.lastPathComponent)
+                .disabled(kept)
+            ScanFileContent(library: library, url: url, asset: asset, previewURL: $previewURL) {
+                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    .consoleFont(11).monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
+                if let keep {
+                    if kept {
+                        Label(L("保留"), systemImage: "checkmark.shield")
+                            .consoleFont(11, weight: .medium).foregroundStyle(Palette.accent).fixedSize()
+                    } else {
+                        Button(L("保留此项"), action: keep).buttonStyle(.borderless).consoleFont(11).fixedSize()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Palette.accent.opacity(selected ? 0.08 : 0))
+    }
+}
+
+func isScanImage(_ asset: CollectionAsset?) -> Bool {
+    switch asset {
+    case nil, .image: return true
+    case .video, .session: return false
+    }
+}
+
+struct ScanFileContent<Actions: View>: View {
+    @ObservedObject var library: LibraryStore
+    let url: URL
+    let asset: CollectionAsset?
+    @Binding var previewURL: URL?
+    @ViewBuilder let actions: () -> Actions
+    @State private var thumbnail: NSImage?
+    @State private var thumbnailError: String?
+    private var isImage: Bool { isScanImage(asset) }
+
+    var body: some View {
+        HStack(spacing: 10) {
             Button {
-                if isImage { showPreview.toggle() } else { NSWorkspace.shared.open(url) }
+                if isImage { previewURL = previewURL == url ? nil : url }
+                else { NSWorkspace.shared.open(url) }
             } label: {
                 Group {
                     if let thumbnail {
                         Image(nsImage: thumbnail).resizable().scaledToFit()
-                            .background(ImagePreviewSource(url: url, image: thumbnail))
                     }
                     else { Image(systemName: isImage ? "photo" : "film").foregroundStyle(Palette.muted) }
-                }.frame(width: 96, height: 70).contentShape(Rectangle())
-            }.buttonStyle(.plain).help(L("预览"))
-                .background(SystemImagePreview(url: Binding(get: { showPreview ? url : nil }, set: { showPreview = $0 != nil })))
+                }.frame(width: 72, height: 54).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(thumbnailError ?? L("预览"))
+                .accessibilityLabel(L("预览") + " " + url.lastPathComponent)
             VStack(alignment: .leading, spacing: 5) {
                 Text(url.lastPathComponent).consoleFont(12, weight: .medium).lineLimit(1).truncationMode(.middle).help(url.path)
-                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                    .consoleFont(11).foregroundStyle(Palette.muted)
+                Text(url.deletingLastPathComponent().path).consoleFont(11).foregroundStyle(Palette.muted)
+                    .lineLimit(1).truncationMode(.middle).help(url.path)
                 if let asset {
                     let collections = library.collections(containing: asset)
                     if !collections.isEmpty {
@@ -536,10 +633,14 @@ private struct ScanFileRow: View {
                             .help(collections.map(\.name).joined(separator: "\n"))
                     }
                 }
-                if let thumbnailError { Text(thumbnailError).consoleFont(10).foregroundStyle(.red).lineLimit(2) }
+                if let thumbnailError {
+                    Text(thumbnailError).consoleFont(11).foregroundStyle(Palette.warning).lineLimit(2)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
-                .buttonStyle(.borderless).help(L("在 Finder 中显示")).accessibilityLabel(L("在 Finder 中显示"))
+            actions()
+            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                Image(systemName: "folder").frame(width: 26, height: 26).contentShape(Rectangle())
+            }.buttonStyle(.borderless).help(L("在 Finder 中显示")).accessibilityLabel(L("在 Finder 中显示"))
         }
         .task(id: url) {
             thumbnail = nil
@@ -553,6 +654,6 @@ private struct ScanFileRow: View {
             catch is CancellationError { return }
             catch { thumbnailError = error.localizedDescription }
         }
-        .onDisappear { thumbnail = nil; thumbnailError = nil; showPreview = false }
+        .onDisappear { thumbnail = nil; thumbnailError = nil }
     }
 }

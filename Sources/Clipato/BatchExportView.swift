@@ -47,19 +47,16 @@ struct BatchExportView: View {
             if embedded {
                 ScrollView {
                     formContent
-                        .padding(24)
-                        .frame(maxWidth: 960, alignment: .leading)
+                        .padding(.horizontal, 24).padding(.vertical, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                footer.processingFooter()
             } else {
                 formContent
+                Divider()
+                footer
             }
-            Divider()
-            footer
-                .padding(.horizontal, embedded ? 24 : 0)
-                .padding(.vertical, embedded ? 14 : 0)
-                .background(embedded ? Palette.card : Palette.background)
         }
         .padding(embedded ? 0 : 24)
         .frame(width: embedded ? nil : options.grid != nil ? 720 : options.processing == nil ? 480 : 640)
@@ -68,7 +65,7 @@ struct BatchExportView: View {
         .disclosureGroupStyle(FullRowDisclosureGroupStyle())
         .overlay {
             if isDropTargeted, options.processing != nil, !model.exportingImages {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                     .allowsHitTesting(false)
             }
         }
@@ -87,21 +84,16 @@ struct BatchExportView: View {
     }
 
     private var formContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !embedded { Text(title).consoleFont(17, weight: .semibold) }
-                Text(options.grid != nil ? L("先裁切为正方形，再生成宫格切片。")
-                     : options.processing != nil ? L("\(imageCount) 张图片 · 按输入顺序处理") : L("\(imageCount) 张图片 · 按保管箱当前显示顺序导出"))
-                    .consoleFont(12).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if options.processing != nil, !model.exportingImages {
-                HStack {
-                    Text(L("可拖入图片继续添加")).consoleFont(11).foregroundStyle(Palette.muted)
-                    Spacer()
-                    Button(L("添加图片…"), action: addImages).buttonStyle(QuietButtonStyle())
+        VStack(alignment: .leading, spacing: embedded ? 14 : 20) {
+            if embedded && !model.exportingImages {
+                inputSummary
+            } else if !embedded {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).consoleFont(17, weight: .semibold)
+                    Text(L("\(imageCount) 张图片 · 按保管箱当前显示顺序导出"))
+                        .consoleFont(12).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if let inputError { Text(inputError).consoleFont(11).foregroundStyle(.red) }
             }
             if model.exportingImages {
                 VStack(alignment: .leading, spacing: 10) {
@@ -117,7 +109,7 @@ struct BatchExportView: View {
             if embedded || !model.exportingImages {
                 if options.grid != nil, let imageURL = model.batchExportImages.first {
                     if embedded {
-                        gridOptions(imageURL)
+                        gridOptions(imageURL).padding(14).processingCard()
                     } else {
                         ScrollView { gridOptions(imageURL) }.frame(height: 460)
                     }
@@ -135,6 +127,29 @@ struct BatchExportView: View {
             }
         }
         .disabled(model.exportingImages)
+    }
+
+    @ViewBuilder private var inputSummary: some View {
+        if let image = model.batchExportImages.first {
+            if options.grid != nil {
+                ProcessingInputSummary(symbol: "photo", title: image.lastPathComponent,
+                                       detail: L("先裁切为正方形，再生成宫格切片。"))
+            } else {
+                HStack(spacing: 12) {
+                    ProcessingInputSummary(symbol: imageCount == 1 ? "photo" : "photo.stack",
+                                           title: imageCount == 1 ? image.lastPathComponent : L("\(imageCount) 张图片 · 按输入顺序处理"),
+                                           detail: L("可拖入图片继续添加"))
+                    Button(action: addImages) {
+                        Label(L("添加图片"), systemImage: "photo.badge.plus")
+                    }.buttonStyle(QuietButtonStyle()).fixedSize()
+                }
+                if let inputError {
+                    Label(inputError, systemImage: "exclamationmark.triangle.fill")
+                        .consoleFont(11).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     private var processingOptions: some View {
@@ -167,12 +182,16 @@ struct BatchExportView: View {
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut(.cancelAction)
             }
             Spacer(minLength: 12)
-            if !model.exportingImages, options.grid == nil || cropConfirmed {
+            if !model.exportingImages, options.grid != nil, !cropConfirmed {
+                Button(L("下一步：宫格设置")) { cropConfirmed = true }
+                    .buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(gridValidationMessage != nil || imageCount != 1)
+            } else if !model.exportingImages {
                 Button(L("选择位置并导出…")) { model.exportImages(options: options) }
                     .buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
                     .disabled(options.mode == .video && !(2...4096).contains(options.maxDimension))
                     .disabled(options.processing.map { !$0.isValid } == true)
-                    .disabled(options.grid != nil && (!cropConfirmed || gridValidationMessage != nil || imageCount != 1))
+                    .disabled(options.grid != nil && (gridValidationMessage != nil || imageCount != 1))
             }
         }
     }
@@ -188,7 +207,7 @@ struct BatchExportView: View {
                     Text(L("质量"))
                     Slider(value: Binding(get: { Double(options.quality) }, set: { options.quality = Int($0.rounded()) }),
                            in: 1...100)
-                    Text("\(options.quality)%").monospacedDigit().frame(width: 40, alignment: .trailing)
+                    Text("\(options.quality)%").monospacedDigit().fixedSize()
                 }
             }
             if let imageURL = model.batchExportImages.first, let grid = options.grid,
@@ -197,7 +216,7 @@ struct BatchExportView: View {
                     .consoleFont(11).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }.controlSize(.small)
+        }.consoleFont(12).controlSize(.large)
     }
 
     private func addImages() {

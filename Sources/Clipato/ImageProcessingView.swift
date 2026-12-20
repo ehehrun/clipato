@@ -13,11 +13,12 @@ struct ImageProcessingView: View {
         Group {
             switch model.imageProcessingRoute {
             case .sourceSelection(let capability):
-                sourceSelection(for: capability)
+                ProcessingSourcesView(model: model, capability: capability)
+                    .id(capability)
             case .toolSelection(let tool):
                 VaultImagePickerView(library: library, selected: $model.selected,
                                      allowsMultipleSelection: tool != .grid,
-                                     onCancel: { model.selectImageProcessingSource(.tool(tool)) }) { images in
+                                     onCancel: model.returnToImageProcessingInput) { images in
                     model.prepareImageExport(images, mode: .files, tool: tool)
                 }.id(tool)
             case .processing(let tool):
@@ -25,7 +26,7 @@ struct ImageProcessingView: View {
             case .gifSelection:
                 VaultImagePickerView(library: library, selected: $model.selected,
                                      allowsMultipleSelection: false, gifOnly: true,
-                                     onCancel: { model.selectImageProcessingSource(.gifCompression) }) { images in
+                                     onCancel: model.returnToImageProcessingInput) { images in
                     model.prepareGIFCompression(images[0])
                 }
             case .gifCompression:
@@ -39,7 +40,7 @@ struct ImageProcessingView: View {
             case .renameSelection:
                 VaultImagePickerView(library: library, selected: $model.selected,
                                      allowsMultipleSelection: true, minimumSelectionCount: 2,
-                                     onCancel: { model.selectImageProcessingSource(.rename) }) { images in
+                                     onCancel: model.returnToImageProcessingInput) { images in
                     model.prepareBatchRename(images.map { .image($0.id) })
                 }
             case .renamePreview:
@@ -48,7 +49,7 @@ struct ImageProcessingView: View {
             case .scanSelection:
                 VaultImagePickerView(library: library, selected: $model.selected,
                                      allowsMultipleSelection: true, minimumSelectionCount: model.scanMode.minimumSelectionCount,
-                                     onCancel: { model.selectImageProcessingSource(.scan(model.scanMode)) }) { images in
+                                     onCancel: model.returnToImageProcessingInput) { images in
                     model.prepareAssetScan(images.map { .image($0.id) }, mode: model.scanMode)
                 }
             case .scanResults:
@@ -68,92 +69,28 @@ struct ImageProcessingView: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 300 * max(1, fontScale)), spacing: 14)]
-    }
-
-    private func sourceSelection(for capability: ImageProcessingCapability) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(capability == .gifCompression ? L("选择 GIF 或视频") : L("选择图片来源"))
-                    .consoleFont(16, weight: .semibold)
-                LazyVGrid(columns: columns, spacing: 14) {
-                    capabilityCard(title: capability == .gifCompression ? L("外部 GIF 或视频") : L("外部图片"), symbol: "folder",
-                                   detail: capability == .gifCompression ? L("选择 GIF、MOV 或 MP4，设置尺寸、画质与目标体积。")
-                                    : L("从文件选择图片，不会自动导入保管箱。")) {
-                        model.chooseExternalImageProcessing(capability)
-                    }
-                    .accessibilityIdentifier("processing-source-files")
-                    capabilityCard(title: L("截图保管箱"), symbol: "square.stack.3d.up",
-                                   detail: L("搜索、筛选并选择已保存的图片。")) {
-                        model.chooseVaultImageProcessing(capability)
-                    }
-                    .accessibilityIdentifier("processing-source-vault")
-                }
-                Button(L("返回图像处理"), action: model.dismissImageProcessing)
-                    .buttonStyle(QuietButtonStyle())
-            }
-            .padding(24).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("image-processing-source-selection")
+        [GridItem(.adaptive(minimum: 286 * max(1, fontScale)), spacing: 14)]
     }
 
     private var overview: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 LazyVGrid(columns: columns, spacing: 14) {
-                    toolCard(.compress, symbol: "arrow.down.right.and.arrow.up.left",
-                             detail: L("压缩到目标体积，尽量保留画质。"))
-                    capabilityCard(title: L("GIF 压缩 / 视频转 GIF"), symbol: "livephoto",
-                                   detail: L("设置尺寸、色数与目标体积，支持截取视频片段并预览实际结果。")) {
-                        model.selectImageProcessingSource(.gifCompression)
-                    }
-                    .accessibilityIdentifier("processing-gif-compression-entry")
-                    toolCard(.resize, symbol: "arrow.up.left.and.arrow.down.right",
-                             detail: L("批量输出指定尺寸，支持裁剪和补白。"))
-                    toolCard(.convert, symbol: "arrow.triangle.2.circlepath",
-                             detail: L("转换 JPEG、PNG 和 WebP 格式。"))
-                    toolCard(.grid, symbol: "square.grid.3x3",
-                             detail: L("先裁切正方形，再切为 4 或 9 宫格。"))
-                    capabilityCard(title: L("批量命名"), symbol: "textformat.123",
-                                   detail: L("按顺序添加前缀和递增编号。"),
-                                   action: model.selectBatchRename)
-                        .disabled(model.recordingBusy)
-                        .accessibilityIdentifier("processing-rename-entry")
-                    capabilityCard(title: AssetScanMode.barcodes.title, symbol: "barcode.viewfinder",
-                                   detail: L("找出含有二维码或条形码的图片。")) {
-                        model.selectAssetScan(.barcodes)
-                    }
-                    .accessibilityIdentifier("processing-barcode-filter-entry")
+                    ForEach(ImageProcessingCapability.editingTools, id: \.self) { toolCard($0) }
                 }
                 organization
             }
-            .padding(24)
+            .padding(.horizontal, 24).padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityIdentifier("image-processing-overview")
     }
 
-    private func toolCard(_ tool: ImageTool, symbol: String, detail: String) -> some View {
-        capabilityCard(title: tool.title, symbol: symbol, detail: detail) {
-            model.selectImageProcessing(tool)
-        }
-        .accessibilityIdentifier("processing-\(tool.id)-entry")
-    }
-
     private var organization: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("重复与相似检测")).consoleFont(14, weight: .semibold)
+            Text(L("图片检测与识别")).consoleFont(14, weight: .semibold)
             LazyVGrid(columns: columns, spacing: 14) {
-                capabilityCard(title: L("查找重复文件"), symbol: "square.on.square",
-                               detail: L("比较文件内容，找出完全相同的图片。")) {
-                    model.selectAssetScan(.duplicates)
-                }
-                .accessibilityIdentifier("scan-duplicates-entry")
-                capabilityCard(title: L("查找相似图片"), symbol: "photo.on.rectangle.angled",
-                               detail: L("识别画质差异、局部包含等相似内容。")) {
-                    model.selectAssetScan(.similarImages)
-                }
-                .accessibilityIdentifier("scan-similar-entry")
+                ForEach(ImageProcessingCapability.scanTools, id: \.self) { toolCard($0) }
             }
             HStack(spacing: 8) {
                 Image(systemName: "info.circle")
@@ -163,26 +100,72 @@ struct ImageProcessingView: View {
         }
     }
 
-    private func capabilityCard(title: String, symbol: String, detail: String,
-                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: symbol).consoleFont(18, weight: .medium).foregroundStyle(Palette.accent)
+    private func toolCard(_ capability: ImageProcessingCapability) -> some View {
+        Button { model.selectImageProcessingSource(capability) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: capability.symbol).consoleFont(18, weight: .medium).foregroundStyle(Palette.accent)
                     .frame(width: 40 * max(1, fontScale), height: 40 * max(1, fontScale))
                     .background(Palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(title).consoleFont(13, weight: .semibold)
-                    Text(detail).consoleFont(11).foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(capability.title).consoleFont(13, weight: .semibold)
+                    Text(capability.detail).consoleFont(11).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 3)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").consoleFont(10, weight: .semibold)
-                    .foregroundStyle(Palette.muted).frame(height: 40 * max(1, fontScale))
+                    .foregroundStyle(Palette.muted)
             }
-            .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .buttonStyle(ProcessingCardStyle()).disabled(presentingOperation)
+        .buttonStyle(ProcessingCardStyle())
+        .disabled(presentingOperation || (capability == .rename && model.recordingBusy))
+        .accessibilityIdentifier(capability.entryIdentifier)
+    }
+}
+
+extension ImageProcessingCapability {
+    static let editingTools: [Self] = [
+        .tool(.compress), .gifCompression, .tool(.resize), .tool(.convert), .tool(.grid), .rename
+    ]
+    static let scanTools: [Self] = [.scan(.duplicates), .scan(.similarImages), .scan(.barcodes)]
+
+    fileprivate var entryIdentifier: String {
+        switch self {
+        case .tool(let tool): "processing-\(tool.id)-entry"
+        case .gifCompression: "processing-gif-compression-entry"
+        case .rename: "processing-rename-entry"
+        case .scan(.duplicates): "scan-duplicates-entry"
+        case .scan(.similarImages): "scan-similar-entry"
+        case .scan(.barcodes): "processing-barcode-filter-entry"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .tool(.compress): "arrow.down.right.and.arrow.up.left"
+        case .tool(.resize): "arrow.up.left.and.arrow.down.right"
+        case .tool(.convert): "arrow.triangle.2.circlepath"
+        case .tool(.grid): "square.grid.3x3"
+        case .gifCompression: "livephoto"
+        case .rename: "textformat.123"
+        case .scan(.barcodes): "barcode.viewfinder"
+        case .scan(.duplicates): "square.on.square"
+        case .scan(.similarImages): "photo.on.rectangle.angled"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .tool(.compress): L("压缩到目标体积，尽量保留画质。")
+        case .tool(.resize): L("批量输出指定尺寸，支持裁剪和补白。")
+        case .tool(.convert): L("转换 JPEG、PNG 和 WebP 格式。")
+        case .tool(.grid): L("先裁切正方形，再切为 4 或 9 宫格。")
+        case .gifCompression: L("设置尺寸、色数与目标体积，支持截取视频片段并预览实际结果。")
+        case .rename: L("按顺序添加前缀和递增编号。")
+        case .scan(.barcodes): L("找出含有二维码或条形码的图片。")
+        case .scan(.duplicates): L("比较文件内容，找出完全相同的图片。")
+        case .scan(.similarImages): L("识别画质差异、局部包含等相似内容。")
+        }
     }
 }
 

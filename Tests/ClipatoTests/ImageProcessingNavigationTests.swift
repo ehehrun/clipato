@@ -264,7 +264,7 @@ final class ImageProcessingNavigationTests: XCTestCase {
         let image = try fixtureImage()
         let first = try library.addImage(image, source: "截图")
         let second = try library.addImage(image, source: "截图")
-        let urls = Set([library.imageURL(first), library.imageURL(second)])
+        let expectedLabels = [first, second].map { L("预览") + " " + $0.filename }.sorted()
         model.selected = [first.id, second.id]
         model.section = .imageProcessing
         let appearance = AppearanceSettings.shared
@@ -291,14 +291,14 @@ final class ImageProcessingNavigationTests: XCTestCase {
             try FileManager.default.removeItem(at: directory)
         }
 
-        func sources() -> [ImagePreviewSourceView] {
-            host.layoutSubtreeIfNeeded()
-            return descendants(ImagePreviewSourceView.self, in: host).filter { source in
-                source.url.map(urls.contains) == true && source.image != nil
-            }
+        func previewLabels(in element: NSAccessibilityProtocol) -> [String] {
+            if let label = element.accessibilityLabel(), expectedLabels.contains(label) { return [label] }
+            return (element.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+                .flatMap { previewLabels(in: $0) }
         }
-        func resultSources() -> [ImagePreviewSourceView] {
-            sources().filter { $0.bounds.width > 0 && $0.bounds.width <= 100 }
+        func contentScroll() -> NSScrollView? {
+            host.layoutSubtreeIfNeeded()
+            return descendants(NSScrollView.self, in: host).first { $0.frame.width > host.bounds.width / 2 }
         }
         try await Task.sleep(for: .milliseconds(100))
         drainEvents()
@@ -319,12 +319,12 @@ final class ImageProcessingNavigationTests: XCTestCase {
         drainEvents()
         host.layoutSubtreeIfNeeded()
         try render(host, to: "results-initial")
-        try await wait("The real duplicate scan did not materialize both result thumbnails") { resultSources().count == 2 }
+        try await wait("The real duplicate scan did not expose both preview actions") {
+            previewLabels(in: host).sorted() == expectedLabels
+        }
         XCTAssertEqual(model.imageProcessingRoute, .scanResults)
         XCTAssertNil(window.attachedSheet, "The scan must fill the console rather than attach a sheet")
-        let retainedViews = resultSources()
-        let retainedSources = Set(retainedViews.map(ObjectIdentifier.init))
-        XCTAssertEqual(Set(resultSources().compactMap(\.url)), urls)
+        let resultsScroll = try XCTUnwrap(contentScroll())
         try render(host, to: "results-light")
 
         for section in [LibrarySection.images, .appearance, .general] {
@@ -332,25 +332,21 @@ final class ImageProcessingNavigationTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
             drainEvents()
             XCTAssertEqual(model.imageProcessingRoute, .scanResults)
-            XCTAssertTrue(retainedSources.isSubset(of: Set(resultSources().map(ObjectIdentifier.init))),
-                          "Browsing another section must keep the active result views mounted")
+            XCTAssertTrue(resultsScroll.isDescendant(of: host), "Browsing another section must keep the results mounted")
             model.section = .imageProcessing
             try await Task.sleep(for: .milliseconds(100))
             drainEvents()
-            XCTAssertEqual(Set(resultSources().map(ObjectIdentifier.init)), retainedSources,
-                           "Returning must reuse the existing native result views, without remounting their scan")
-            XCTAssertTrue(retainedViews.allSatisfy { $0.superview != nil })
+            XCTAssertTrue(contentScroll() === resultsScroll, "Returning must reuse the existing result list")
+            XCTAssertEqual(previewLabels(in: host).sorted(), expectedLabels)
         }
 
-        let resultsScroll = try XCTUnwrap(descendants(NSScrollView.self, in: host)
-            .first { $0.frame.width > host.bounds.width / 2 })
         let originalResultsHeight = resultsScroll.contentView.bounds.height
         window.setContentSize(NSSize(width: 1250, height: 900))
         try await wait("The results viewport did not expand with the console window") {
             host.layoutSubtreeIfNeeded()
             return resultsScroll.contentView.bounds.height > originalResultsHeight + 150
         }
-        XCTAssertEqual(Set(resultSources().map(ObjectIdentifier.init)), retainedSources)
+        XCTAssertTrue(contentScroll() === resultsScroll)
         window.setContentSize(NSSize(width: 1020, height: 700))
         try await Task.sleep(for: .milliseconds(50))
         drainEvents()
@@ -369,15 +365,15 @@ final class ImageProcessingNavigationTests: XCTestCase {
         drainEvents()
         try render(host, to: "picker-return")
         XCTAssertEqual(model.imageProcessingRoute, .scanSelection)
-        XCTAssertTrue(resultSources().isEmpty, "Returning to inputs must release the previous result rows")
+        XCTAssertTrue(previewLabels(in: host).isEmpty, "Returning to inputs must release the previous result rows")
         XCTAssertTrue(model.scanAssets.isEmpty, "Returning to inputs must revoke the previous deletion scope")
         XCTAssertNil(window.attachedSheet)
+        let pickerScroll = try XCTUnwrap(contentScroll())
         model.dismissAssetScan()
-        try await wait("Returning to the tool overview did not release the picker") { sources().isEmpty }
+        try await wait("Returning to the tool overview did not release the picker") { !pickerScroll.isDescendant(of: host) }
         XCTAssertNil(model.imageProcessingRoute)
         XCTAssertTrue(model.scanAssets.isEmpty)
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(window.alphaValue, 0)
-        print("PASS native route host: model actions mount picker and real duplicate results without sheets; source view identities survive sidebar changes; results viewport grows with console; returning releases prior scope. Fixture-only light/dark renders saved to /private/tmp/clipato-processing-*.png. Native button presses are not covered by this transparent-host test.")
     }
 }

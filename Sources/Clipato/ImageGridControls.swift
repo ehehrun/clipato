@@ -35,7 +35,8 @@ struct ImageGridControls: View {
             if cropConfirmed { gridControls } else { squareCropControls }
         }
         .consoleFont(12)
-        .controlSize(.small)
+        .controlSize(.large)
+        .buttonStyle(QuietButtonStyle())
         .textFieldStyle(.roundedBorder)
         .onChange(of: options) { previous, current in
             if cropConfirmed, previous.divisions != current.divisions || previous.gap != current.gap {
@@ -45,18 +46,24 @@ struct ImageGridControls: View {
             if previous.gap != current.gap { gap = String(current.gap) }
             validate()
         }
-        .onChange(of: cropConfirmed) { _, _ in validate() }
+        .onChange(of: cropConfirmed) { _, confirmed in
+            if confirmed {
+                cropFocused = false
+                fitTileSizeToCrop()
+            }
+            validate()
+        }
         .task(id: imageURL) { await readSource() }
     }
 
     private var squareCropControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(L("1 · 裁切正方形")).fontWeight(.medium)
+                Text(L("1 · 裁切正方形")).consoleFont(12, weight: .semibold)
                 Spacer(minLength: 6)
                 if let sourceSize {
                     Text(L("原图 \(Int(sourceSize.width)) × \(Int(sourceSize.height)) px"))
-                        .foregroundStyle(Palette.muted).monospacedDigit()
+                        .consoleFont(11).foregroundStyle(Palette.muted).monospacedDigit()
                 }
             }
             cropPreview
@@ -90,16 +97,11 @@ struct ImageGridControls: View {
                 }
             }
             if let sourceError {
-                Text(sourceError).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Label(sourceError, systemImage: "exclamationmark.triangle.fill")
+                    .consoleFont(11).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(L("请先确认正方形裁切区域。"))
-                    .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button(L("下一步：宫格设置")) { confirmCrop() }
-                    .buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
-                    .disabled(sourceSize == nil || sourceError != nil || options.crop == nil)
+                    .consoleFont(11).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -107,7 +109,7 @@ struct ImageGridControls: View {
     private var gridControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(L("2 · 宫格设置")).fontWeight(.medium)
+                Text(L("2 · 宫格设置")).consoleFont(12, weight: .semibold)
                 Spacer(minLength: 6)
                 Button(L("返回调整裁切")) { cropConfirmed = false }
             }
@@ -129,10 +131,11 @@ struct ImageGridControls: View {
                     gapControl
                 }
             }
-            Text(L("发布排列预览")).fontWeight(.medium)
+            Text(L("发布排列预览")).consoleFont(12, weight: .semibold)
             gridPreview
             if let validationMessage {
-                Text(validationMessage).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                    .consoleFont(11).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             Text(L("\(options.divisions * options.divisions) 个输出文件 · 每片 \(options.tileSize) × \(options.tileSize) px · 从左到右、从上到下编号"))
                 .foregroundStyle(Palette.muted).monospacedDigit().fixedSize(horizontal: false, vertical: true)
@@ -329,13 +332,6 @@ struct ImageGridControls: View {
         }
     }
 
-    private func confirmCrop() {
-        fitTileSizeToCrop()
-        cropFocused = false
-        cropConfirmed = true
-        validate()
-    }
-
     private func resetCrop() {
         guard let sourceSize else { return }
         let side = min(sourceSize.width, sourceSize.height)
@@ -365,7 +361,8 @@ struct ImageGridControls: View {
     private func validate() {
         rects = []
         if let sourceError { validationMessage = sourceError; return }
-        guard cropConfirmed else { validationMessage = L("请先确认正方形裁切区域。"); return }
+        guard let sourceSize, let crop = options.crop else { validationMessage = L("正在读取图片…"); return }
+        guard cropConfirmed else { validationMessage = nil; return }
         guard let size = Int(tileSize), (1...4096).contains(size) else {
             validationMessage = imageGridErrorDescription(ImageGridError.invalidTileSize(0))
             return
@@ -374,12 +371,9 @@ struct ImageGridControls: View {
             validationMessage = imageGridErrorDescription(ImageGridError.invalidGap(-1))
             return
         }
-        guard let sourceSize else { validationMessage = L("正在读取图片…"); return }
         do {
-            if let crop = options.crop {
-                let (skipped, overflow) = (options.divisions - 1).multipliedReportingOverflow(by: pixels)
-                guard !overflow, skipped < Int(crop.width) else { throw ImageGridError.invalidGap(pixels) }
-            }
+            let (skipped, overflow) = (options.divisions - 1).multipliedReportingOverflow(by: pixels)
+            guard !overflow, skipped < Int(crop.width) else { throw ImageGridError.invalidGap(pixels) }
             rects = try ImageGridStep.sourceRects(width: Int(sourceSize.width), height: Int(sourceSize.height), options: options)
             validationMessage = nil
         } catch { validationMessage = imageGridErrorDescription(error) }

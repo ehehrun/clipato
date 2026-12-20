@@ -115,12 +115,15 @@ final class ShortcutManager: ObservableObject {
     private static let fixedCaptureAddedKey = "FrameVault.fixedCaptureShortcutAdded"
     private static let gifRecordingMigratedKey = "FrameVault.gifRecordingShortcutMigrated"
     private static let enabledKey = "FrameVault.shortcutsEnabled"
-    private static let signature: OSType = 0x46565348
+    nonisolated private static let signature: OSType = 0x46565348
     private let defaults: UserDefaults
     private var actions: [ShortcutAction: () -> Void] = [:]
     private var references: [ShortcutAction: EventHotKeyRef] = [:]
     private var hotKeyActions: [UInt32: ShortcutAction] = [:]
     private var handler: EventHandlerRef?
+    private var trackingObserver: CFRunLoopObserver?
+    private var menuSubscriptions = Set<AnyCancellable>()
+    private(set) weak var trackingMenu: NSMenu?
     private var nextID: UInt32 = 0
     private var generation: UInt64 = 0
 
@@ -163,23 +166,12 @@ final class ShortcutManager: ObservableObject {
         self.actions = actions
         guard handler == nil else { return }
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
-            guard let event, let context else { return OSStatus(eventNotHandledErr) }
-            var identifier = EventHotKeyID()
-            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                                           EventParamType(typeEventHotKeyID), nil,
-                                           MemoryLayout<EventHotKeyID>.size, nil, &identifier)
-            guard status == noErr else { return status }
-            guard identifier.signature == ShortcutManager.signature else { return OSStatus(eventNotHandledErr) }
+        let status = InstallEventHandler(GetEventDispatcherTarget(), { _, event, context in
+            guard let event, let context, let id = ShortcutManager.hotKeyID(event) else { return OSStatus(eventNotHandledErr) }
             let owner = Unmanaged<ShortcutManager>.fromOpaque(context).takeUnretainedValue()
             return MainActor.assumeIsolated {
-                guard let action = owner.hotKeyActions[identifier.id] else { return OSStatus(eventNotHandledErr) }
-                let generation = owner.generation
-                Task { @MainActor [weak owner] in
-                    guard let owner, owner.generation == generation, owner.isEnabled,
-                          owner.recordingAction == nil else { return }
-                    owner.actions[action]?()
-                }
+                guard let action = owner.hotKeyActions[id] else { return OSStatus(eventNotHandledErr) }
+                owner.schedule(action)
                 return noErr
             }
         }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -187,7 +179,58 @@ final class ShortcutManager: ObservableObject {
             for action in bindings.keys { errors[action] = L("无法监听全局快捷键（系统错误 \(status)）。") }
             return
         }
+        observeMenuTracking()
         if isEnabled && recordingAction == nil { resumeRegistrations() }
+    }
+
+    nonisolated private static func hotKeyID(_ event: EventRef) -> UInt32? {
+        guard GetEventClass(event) == kEventClassKeyboard, GetEventKind(event) == kEventHotKeyPressed else { return nil }
+        var identifier = EventHotKeyID()
+        let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                       nil, MemoryLayout<EventHotKeyID>.size, nil, &identifier)
+        guard status == noErr, identifier.signature == signature else { return nil }
+        return identifier.id
+    }
+
+    private func schedule(_ action: ShortcutAction) {
+        let generation = self.generation
+        RunLoop.main.perform(inModes: [.common, .eventTracking]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation, self.isEnabled, self.recordingAction == nil else { return }
+                self.actions[action]?()
+            }
+        }
+    }
+
+    private func observeMenuTracking() {
+        let center = NotificationCenter.default
+        center.publisher(for: NSMenu.didBeginTrackingNotification).sink { [weak self] note in
+            self?.trackingMenu = note.object as? NSMenu
+        }.store(in: &menuSubscriptions)
+        center.publisher(for: NSMenu.didEndTrackingNotification).sink { [weak self] note in
+            guard let self, self.trackingMenu === note.object as? NSMenu else { return }
+            self.trackingMenu = nil
+        }.store(in: &menuSubscriptions)
+
+        // AppKit can leave Carbon hot keys queued until the menu's nested run loop exits.
+        trackingObserver = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.dispatchTrackingHotKeys() }
+        }
+        let trackingMode = CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), trackingObserver, trackingMode)
+    }
+
+    private func dispatchTrackingHotKeys() {
+        guard !hotKeyActions.isEmpty else { return }
+        let queue = GetMainEventQueue()
+        while let event = FindSpecificEventInQueue(queue, { event, _ in
+            guard let event else { return false }
+            return DarwinBoolean(ShortcutManager.hotKeyID(event) != nil)
+        }, nil) {
+            // Removal releases the borrowed event. A replaced binding can still have a queued ID.
+            guard let id = Self.hotKeyID(event), RemoveEventFromQueue(queue, event) == noErr else { return }
+            if let action = hotKeyActions[id] { schedule(action) }
+        }
     }
 
     func setShortcut(_ shortcut: GlobalShortcut?, for action: ShortcutAction) throws {
@@ -306,7 +349,7 @@ final class ShortcutManager: ObservableObject {
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
                                         EventHotKeyID(signature: Self.signature, id: nextID),
-                                        GetApplicationEventTarget(), 0, &reference)
+                                        GetEventDispatcherTarget(), 0, &reference)
         guard status == noErr, let reference else {
             throw shortcutError(L("\(shortcut.displayName) 被系统或其他应用占用，无法用于「\(action.title)」（系统错误 \(status)）。"), code: Int(status))
         }
@@ -339,6 +382,7 @@ final class ShortcutManager: ObservableObject {
     }
 
     deinit {
+        if let trackingObserver { CFRunLoopObserverInvalidate(trackingObserver) }
         for reference in references.values {
             let status = UnregisterEventHotKey(reference)
             if status != noErr { NSLog("Clipato 快捷键释放失败：%d", status) }

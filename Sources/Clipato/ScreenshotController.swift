@@ -25,9 +25,10 @@ final class ScreenshotController: ObservableObject {
     private var pinnedPanels: [UUID: PinnedImagePanel] = [:]
 
     func captureRegion(initialFullScreen: Bool = false, allowsDestinationActions: Bool = true, tag: AssetTag? = nil,
-                       allowsTagSelection: Bool = true) async throws -> ScreenshotResult? {
+                       allowsTagSelection: Bool = true, trackingMenu: NSMenu? = nil) async throws -> ScreenshotResult? {
         guard let selection = try await selectRegion(displayID: nil, mode: .screenshot(allowsDestinationActions: allowsDestinationActions),
-                                                    initialFullScreen: initialFullScreen, tag: tag, allowsTagSelection: allowsTagSelection) else { return nil }
+                                                    initialFullScreen: initialFullScreen, tag: tag, allowsTagSelection: allowsTagSelection,
+                                                    trackingMenu: trackingMenu) else { return nil }
         let image = try renderAnnotatedImage(selection.image, crop: selection.pixelRect, annotations: selection.annotations)
         let screenFrame = selection.screen.frame
         let scaleX = screenFrame.width / CGFloat(selection.image.width)
@@ -46,8 +47,8 @@ final class ScreenshotController: ObservableObject {
         return (region(for: selection), selection.recordingMode, selection.tag, selection.capturesSystemAudio)
     }
 
-    func selectFixedRegion(tag: AssetTag? = nil) async throws -> (region: RecordingRegion, tag: AssetTag?)? {
-        guard let selection = try await selectRegion(displayID: nil, mode: .fixedCapture, tag: tag) else { return nil }
+    func selectFixedRegion(tag: AssetTag? = nil, trackingMenu: NSMenu? = nil) async throws -> (region: RecordingRegion, tag: AssetTag?)? {
+        guard let selection = try await selectRegion(displayID: nil, mode: .fixedCapture, tag: tag, trackingMenu: trackingMenu) else { return nil }
         return (region(for: selection), selection.tag)
     }
 
@@ -73,7 +74,7 @@ final class ScreenshotController: ObservableObject {
 
     private func selectRegion(displayID: CGDirectDisplayID?, mode: SelectionView.Mode, initialFullScreen: Bool = false,
                               recordingMode: RecordingMode = .keyframes, gifSettings: GIFRecordingSettings = .init(), capturesSystemAudio: Bool = false, tag: AssetTag? = nil,
-                              allowsTagSelection: Bool = true) async throws -> Selection? {
+                              allowsTagSelection: Bool = true, trackingMenu: NSMenu? = nil) async throws -> Selection? {
         guard !isCapturing else { throw CaptureError.alreadyCapturing }
         guard !Task.isCancelled else { return nil }
         isCapturing = true
@@ -130,6 +131,8 @@ final class ScreenshotController: ObservableObject {
                     windowTargets = []
                 }
 
+                // Freeze the menu and its occlusion before releasing pointer tracking to the selection panel.
+                trackingMenu?.cancelTrackingWithoutAnimation()
                 let selection = await withCheckedContinuation { continuation in
                     selectionContinuation = continuation
                     let window = SelectionWindow(contentRect: screen.frame)
@@ -156,7 +159,8 @@ final class ScreenshotController: ObservableObject {
                     }
                     window.contentView = view
                     selectionWindows = [window]
-                    window.makeKeyAndOrderFront(nil)
+                    window.orderFrontRegardless()
+                    window.makeKey()
                     window.makeFirstResponder(view)
                     view.updateCursor(force: true)
                 }

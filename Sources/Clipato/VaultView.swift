@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuickLook
 
 enum VaultDisplayMode: String {
     case standard, imagesOnly
@@ -167,7 +168,7 @@ struct VaultView: View {
             }
             selectionBar
         }
-        .background(SystemImagePreview(url: previewURL, urls: visibleItems.map(library.imageURL)))
+        .quickLookPreview(previewURL, in: previewedID == nil ? [] : visibleItems.map(library.imageURL))
         .sheet(item: $barcodeImage) { image in
             BarcodeContentsView(url: library.imageURL(image), onClose: { barcodeImage = nil })
         }
@@ -235,11 +236,11 @@ struct VaultView: View {
 
     private var previewURL: Binding<URL?> {
         Binding(get: {
-            guard let previewedID, let item = library.images.first(where: { $0.id == previewedID }) else { return nil }
+            guard let previewedID, let item = visibleItems.first(where: { $0.id == previewedID }) else { return nil }
             return library.imageURL(item)
         }, set: { url in
             guard let url else { previewedID = nil; return }
-            guard let item = visibleItems.first(where: { library.imageURL($0) == url }) else { return }
+            guard let item = visibleItems.first(where: { library.imageURL($0) == url }), item.id != previewedID else { return }
             previewImage(item.id)
         })
     }
@@ -547,11 +548,6 @@ struct ImageCard: View {
             if let thumbnail {
                 Image(nsImage: thumbnail).resizable()
                     .scaledToFit()
-                    .background {
-                        if preview != nil {
-                            ImagePreviewSource(url: library.imageURL(item), image: thumbnail)
-                        }
-                    }
                     .padding(displayMode == .standard ? 10 : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

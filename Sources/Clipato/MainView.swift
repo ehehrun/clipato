@@ -211,6 +211,66 @@ struct MainView: View {
         .padding(.bottom, 3)
     }
 
+    private func processingToolMenu(_ capability: ImageProcessingCapability) -> some View {
+        let choosingSource = model.imageProcessingRoute == .sourceSelection(capability)
+        let selection = Binding(get: { capability }, set: { target in
+            guard target != capability else { return }
+            model.selectImageProcessingSource(target, keepingInputs: true)
+        })
+        return Menu {
+            Picker(L("切换工具"), selection: selection) {
+                ForEach(ImageProcessingCapability.editingTools, id: \.self) { tool in
+                    Label(tool.title, systemImage: tool.symbol).tag(tool)
+                        .disabled(tool == .rename && model.recordingBusy)
+                }
+                Divider()
+                ForEach(ImageProcessingCapability.scanTools, id: \.self) { tool in
+                    Label(tool.title, systemImage: tool.symbol).tag(tool)
+                }
+            }.pickerStyle(.inline).labelsHidden()
+            if !choosingSource {
+                Divider()
+                Button(L("选择来源")) {
+                    if model.imageProcessingSource == .files { model.returnToImageProcessingInput() }
+                    else { model.selectImageProcessingSource(capability, keepingInputs: true) }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(capability.title).lineLimit(1).truncationMode(.tail)
+                    .consoleFont(choosingSource ? 14 : 12, weight: choosingSource ? .semibold : .regular)
+                    .foregroundStyle(choosingSource ? Palette.foreground : Palette.muted)
+                Image(systemName: "chevron.down").consoleFont(10, weight: .semibold)
+                    .foregroundStyle(Palette.muted)
+            }
+            .menuLabel(minimumWidth: 0, padding: 4)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(L("切换工具")).accessibilityLabel(L("切换工具")).accessibilityValue(capability.title)
+        .accessibilityIdentifier(capability == .scan(model.scanMode) && model.imageProcessingSource == .files
+                                 ? "asset-scan-input" : "image-processing-tool")
+    }
+
+    @ViewBuilder
+    private func processingPath(_ capability: ImageProcessingCapability, step: String? = nil) -> some View {
+        processingToolMenu(capability)
+        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
+        if let step {
+            if model.imageProcessingSource == .vault,
+               !model.batchRenameAssets.contains(where: { if case .video = $0 { return true }; return false }) {
+                Button(L("截图保管箱"), action: model.returnToImageProcessingInput)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityIdentifier(capability == .scan(model.scanMode) ? "asset-scan-input" : "image-processing-vault")
+                Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
+            }
+            Text(step).consoleFont(14, weight: .semibold)
+        } else {
+            Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             if model.section == .imageProcessing, let route = model.imageProcessingRoute {
@@ -220,71 +280,23 @@ struct MainView: View {
                 Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
                 switch route {
                 case .sourceSelection(let capability):
-                    Text(capability.title).foregroundStyle(Palette.muted)
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("选择来源")).consoleFont(14, weight: .semibold)
+                    processingToolMenu(capability)
                 case .toolSelection(let tool):
-                    Button(tool.title) { model.selectImageProcessingSource(.tool(tool)) }
-                        .foregroundStyle(Palette.muted)
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
+                    processingPath(.tool(tool))
                 case .gifSelection:
-                    Button(L("GIF 压缩")) { model.selectImageProcessingSource(.gifCompression) }
-                        .foregroundStyle(Palette.muted)
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
-                case .gifCompression:
-                    Button(L("GIF 压缩")) { model.selectImageProcessingSource(.gifCompression) }
-                        .foregroundStyle(Palette.muted)
-                    if let source = model.imageProcessingSource {
-                        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                        Button(source.title, action: model.returnToImageProcessingInput)
-                            .foregroundStyle(Palette.muted)
-                    }
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("参数设置")).consoleFont(14, weight: .semibold)
-                case .processing(let tool):
-                    Button(tool.title) { model.selectImageProcessingSource(.tool(tool)) }
-                        .foregroundStyle(Palette.muted)
-                    if let source = model.imageProcessingSource {
-                        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                        Button(source.title, action: model.returnToImageProcessingInput)
-                            .foregroundStyle(Palette.muted)
-                    }
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("参数设置")).consoleFont(14, weight: .semibold)
+                    processingPath(.gifCompression)
                 case .renameSelection:
-                    Button(L("批量命名")) { model.selectImageProcessingSource(.rename) }
-                        .foregroundStyle(Palette.muted)
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
-                case .renamePreview:
-                    Button(L("批量命名")) { model.selectImageProcessingSource(.rename) }
-                        .foregroundStyle(Palette.muted)
-                    if !model.batchRenameAssets.contains(where: { if case .video = $0 { return true }; return false }),
-                       let source = model.imageProcessingSource {
-                        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                        Button(source.title, action: model.returnToImageProcessingInput)
-                            .foregroundStyle(Palette.muted)
-                    }
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("命名预览")).consoleFont(14, weight: .semibold)
-                case .scanResults:
-                    Button(model.scanMode.title) { model.selectImageProcessingSource(.scan(model.scanMode)) }
-                        .foregroundStyle(Palette.muted)
-                    if let source = model.imageProcessingSource {
-                        Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                        Button(source.title, action: model.returnToImageProcessingInput)
-                            .foregroundStyle(Palette.muted)
-                            .accessibilityIdentifier("asset-scan-input")
-                    }
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("检测结果")).consoleFont(14, weight: .semibold)
+                    processingPath(.rename)
                 case .scanSelection:
-                    Button(model.scanMode.title) { model.selectImageProcessingSource(.scan(model.scanMode)) }
-                        .foregroundStyle(Palette.muted)
-                    Image(systemName: "chevron.right").consoleFont(10).foregroundStyle(Palette.muted)
-                    Text(L("截图保管箱")).consoleFont(14, weight: .semibold)
+                    processingPath(.scan(model.scanMode))
+                case .gifCompression:
+                    processingPath(model.gifInputCapability, step: L("参数设置"))
+                case .processing(let tool):
+                    processingPath(.tool(tool), step: L("参数设置"))
+                case .renamePreview:
+                    processingPath(.rename, step: L("命名预览"))
+                case .scanResults:
+                    processingPath(.scan(model.scanMode), step: L("检测结果"))
                 }
             } else if model.section == .collections, let library = model.library {
                 CollectionTitle(library: library, id: model.selectedCollectionID)

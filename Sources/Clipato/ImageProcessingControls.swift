@@ -97,25 +97,31 @@ struct ImageProcessingControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker(L("格式"), selection: $options.format) {
-                Text("JPEG").tag(ImageOutputFormat.jpeg)
-                Text("PNG").tag(ImageOutputFormat.png)
-                Text("WebP").tag(ImageOutputFormat.webp)
-            }.consoleSegmentedPicker()
-            Text(L("仅处理首帧；JPEG 将透明区域填为白色，PNG / WebP 保留透明度。"))
-                .consoleFont(11).foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            compressionControls
-            Divider()
-            resizeControls
-            if let message = options.validationMessage {
-                Text(message).consoleFont(11).foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 12) {
+                Picker(L("格式"), selection: $options.format) {
+                    Text("JPEG").tag(ImageOutputFormat.jpeg)
+                    Text("PNG").tag(ImageOutputFormat.png)
+                    Text("WebP").tag(ImageOutputFormat.webp)
+                }.consoleSegmentedPicker()
+                Text(L("仅处理首帧；JPEG 将透明区域填为白色，PNG / WebP 保留透明度。"))
+                    .consoleFont(11).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                compressionControls
+                Divider()
+                resizeControls
+                if let message = options.validationMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .consoleFont(11).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Divider()
+            .padding(14).processingCard()
             outputPlan
+                .padding(14).processingCard()
         }
-        .controlSize(.small)
+        .consoleFont(12)
+        .controlSize(.large)
+        .toggleStyle(.checkbox)
         .textFieldStyle(.roundedBorder)
         .task(id: images.first) { await readSourceSize() }
     }
@@ -202,18 +208,25 @@ struct ImageProcessingControls: View {
                     .onChange(of: customWidth) { _, _ in updateCustomSize() }
                     .onChange(of: customHeight) { _, _ in updateCustomSize() }
                 }
-                Picker(L("尺寸适配"), selection: $resizeMode) {
-                    Text(L("保持比例")).tag(ImageResizeOptions.Mode.fit)
-                    Text(L("白底补齐")).tag(ImageResizeOptions.Mode.pad)
-                    Text(L("中心裁剪")).tag(ImageResizeOptions.Mode.crop)
-                }.consoleSegmentedPicker()
-                    .onChange(of: resizeMode) { _, mode in
-                        for index in options.sizes.indices { options.sizes[index].mode = mode }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    resizeModePicker.consoleSegmentedPicker()
+                    resizeModePicker.pickerStyle(.menu).fixedSize()
+                }
+                .onChange(of: resizeMode) { _, mode in
+                    for index in options.sizes.indices { options.sizes[index].mode = mode }
+                }
                 Text(L("可同时选择多个规格；每边 1–32768 px，单张最多 6400 万像素。WebP 每边最多 16383 px。"))
                     .consoleFont(11).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var resizeModePicker: some View {
+        Picker(L("尺寸适配"), selection: $resizeMode) {
+            Text(L("保持比例")).tag(ImageResizeOptions.Mode.fit)
+            Text(L("白底补齐")).tag(ImageResizeOptions.Mode.pad)
+            Text(L("中心裁剪")).tag(ImageResizeOptions.Mode.crop)
         }
     }
 
@@ -222,26 +235,24 @@ struct ImageProcessingControls: View {
         let names = BatchImageExporter.processedFilenames(Array(images.prefix(1)), options: options)
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(L("输出计划")).fontWeight(.medium)
+                Text(L("输出计划")).consoleFont(12, weight: .semibold)
                 Spacer()
-                Text(L("\(images.count * variants) 个输出文件")).foregroundStyle(Palette.muted)
+                Text(L("\(images.count * variants) 个输出文件")).foregroundStyle(Palette.muted).monospacedDigit()
             }
             if let metadataError {
-                Text(metadataError).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Label(metadataError, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(names.indices, id: \.self) { index in
-                            HStack(spacing: 10) {
-                                Text(names[index]).lineLimit(1).truncationMode(.middle).help(names[index])
-                                Spacer(minLength: 8)
-                                if let size = previewSize(at: index) {
-                                    Text("\(Int(size.width)) × \(Int(size.height)) px").monospacedDigit().foregroundStyle(Palette.muted)
-                                }
-                            }
+                ForEach(names.indices, id: \.self) { index in
+                    HStack(spacing: 10) {
+                        Text(names[index]).lineLimit(1).truncationMode(.middle).help(names[index])
+                        Spacer(minLength: 8)
+                        if let size = previewSize(at: index) {
+                            Text("\(Int(size.width)) × \(Int(size.height)) px")
+                                .monospacedDigit().foregroundStyle(Palette.muted).fixedSize()
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 100)
+                    }
+                }
                 Text(L("以上为首张图片的计划，其余图片沿用同一规则。启用目标体积时，实际尺寸可能缩小。"))
                     .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }

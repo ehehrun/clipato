@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ClipatoCore
 import Darwin
 import ImageIO
 import SwiftUI
@@ -56,8 +57,36 @@ enum ImageProcessingRoute: Equatable {
     case gifSelection, gifCompression
 }
 
-enum ImageProcessingCapability: Equatable {
+enum ImageProcessingCapability: Hashable, Sendable {
     case tool(ImageTool), rename, scan(AssetScanMode), gifCompression
+
+    var allowsMultipleInputs: Bool {
+        self != .tool(.grid) && self != .gifCompression
+    }
+
+    var minimumInputCount: Int {
+        switch self {
+        case .rename: 2
+        case .scan(let mode): mode.minimumSelectionCount
+        case .tool, .gifCompression: 1
+        }
+    }
+
+    func inputError(for urls: [URL]) -> String? {
+        guard let first = urls.first else { return nil }
+        if !allowsMultipleInputs, urls.count != 1 || first.hasDirectoryPath {
+            return self == .gifCompression ? L("GIF 压缩请一次选择一个文件。") : L("宫格切图仅支持单张图片。")
+        }
+        if self == .gifCompression {
+            let type = UTType(filenameExtension: first.pathExtension)
+            if type != .gif && type?.conforms(to: .movie) != true {
+                return L("选择 GIF、MOV 或 MP4，设置尺寸、画质与目标体积。")
+            }
+        } else if let invalid = urls.first(where: { !$0.hasDirectoryPath && !DuplicateImageDiscovery.isImage($0) }) {
+            return LibraryError.unreadableImage(invalid.lastPathComponent).localizedDescription
+        }
+        return nil
+    }
 
     var title: String {
         switch self {
@@ -215,10 +244,21 @@ final class AppModel: ObservableObject {
     @Published var scanAssets: [CollectionAsset] = [] { didSet { updateStorageProtection() } }
     @Published private(set) var externalRenameURLs: [URL] = []
     @Published private(set) var externalScanURLs: [URL] = []
+    @Published private(set) var processingInputs: [URL] = []
+    var duplicateSources: [URL] {
+        switch imageProcessingRoute {
+        case .sourceSelection(.scan(.duplicates)): processingInputs
+        case .scanResults where scanMode == .duplicates && imageProcessingSource == .files: processingInputs
+        default: []
+        }
+    }
+    @Published var includeDuplicateSubfolders = true
+    private var scopedDuplicateSources: Set<URL> = []
     private(set) var scanMode = AssetScanMode.duplicates
     @Published private(set) var imageProcessingRoute: ImageProcessingRoute?
     @Published private(set) var imageProcessingSource: ImageProcessingSource?
     @Published private(set) var gifCompression: GIFCompressionModel?
+    private(set) var gifInputCapability = ImageProcessingCapability.gifCompression
     @Published private var closingGIFCompressions: [GIFCompressionModel] = []
     var hasPendingGIFCompression: Bool { gifCompression != nil || !closingGIFCompressions.isEmpty }
     @Published var scanDeletionInProgress = false
@@ -328,6 +368,7 @@ final class AppModel: ObservableObject {
     }
 
     deinit {
+        for url in scopedDuplicateSources { url.stopAccessingSecurityScopedResource() }
         noticeDismissal?.invalidate()
         updateCheckTask?.cancel()
     }
@@ -364,7 +405,8 @@ final class AppModel: ObservableObject {
             defer { capturing = false }
             do {
                 if !privacyMode, let library { try library.validateStorageDirectory(for: .screenshots) }
-                guard let result = try await screenshots.captureRegion(initialFullScreen: !region) else { return }
+                guard let result = try await screenshots.captureRegion(initialFullScreen: !region,
+                                                                       trackingMenu: shortcuts.trackingMenu) else { return }
                 screenCapturePermissionError = nil
                 let image = result.image
                 let item = try storeScreenshot(image, tag: result.tag, pointSize: result.frame.size, pinOrigin: result.frame.origin)
@@ -438,7 +480,7 @@ final class AppModel: ObservableObject {
             do {
                 if fixedCaptureRegion == nil {
                     if !privacyMode, let library { try library.validateStorageDirectory(for: .screenshots) }
-                    guard let selection = try await screenshots.selectFixedRegion(tag: fixedCaptureTag) else {
+                    guard let selection = try await screenshots.selectFixedRegion(tag: fixedCaptureTag, trackingMenu: shortcuts.trackingMenu) else {
                         fixedCapturePending = 0
                         return
                     }
@@ -906,69 +948,186 @@ final class AppModel: ObservableObject {
         batchExportMode = mode
     }
 
-    func chooseExternalImageProcessing(_ capability: ImageProcessingCapability) {
-        guard !imageProcessingNavigationBlocked else { return }
+    func chooseExternalImageProcessing(_ capability: ImageProcessingCapability, folders: Bool = false) {
+        guard imageProcessingRoute == .sourceSelection(capability), !imageProcessingNavigationBlocked else { return }
         let panel = NSOpenPanel()
-        panel.title = capability == .gifCompression ? L("选择 GIF 或视频") : L("选择要处理的图片")
-        panel.allowedContentTypes = capability == .gifCompression ? [.gif, .movie] : [.image]
-        panel.allowsMultipleSelection = capability != .tool(.grid) && capability != .gifCompression
-        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = capability.allowsMultipleInputs
+        panel.canChooseDirectories = folders
+        panel.canChooseFiles = !folders
+        if folders {
+            panel.title = L("添加文件夹")
+        } else if capability == .gifCompression {
+            panel.title = L("选择 GIF 或视频")
+            panel.allowedContentTypes = [.gif, .movie]
+        } else {
+            panel.title = L("选择要处理的图片")
+            panel.allowedContentTypes = capability == .scan(.duplicates) ? DuplicateImageDiscovery.allowedContentTypes : [.image]
+        }
         guard SavePanelDirectory.runOpenModal(panel, defaults: defaults) == .OK else { return }
-        do { try prepareExternalImages(panel.urls, for: capability) }
-        catch { errorMessage = error.localizedDescription }
+        addProcessingSources(panel.urls)
+    }
+
+    @discardableResult
+    func addProcessingSources(_ urls: [URL]) -> Bool {
+        guard case .sourceSelection(let capability) = imageProcessingRoute, !imageProcessingNavigationBlocked,
+              !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+        if let error = capability.inputError(for: urls) {
+            errorMessage = error
+            return false
+        }
+        if !capability.allowsMultipleInputs {
+            if urls == processingInputs { return true }
+            removeProcessingSources(Set(processingInputs))
+        }
+        var seen = Set(processingInputs)
+        retainProcessingInputs(urls.filter { seen.insert($0).inserted })
+        return true
+    }
+
+    private func retainProcessingInputs(_ urls: [URL]) {
+        for url in urls where url.startAccessingSecurityScopedResource() { scopedDuplicateSources.insert(url) }
+        processingInputs.append(contentsOf: urls)
+    }
+
+    func removeProcessingSources(_ urls: Set<URL>) {
+        for url in urls {
+            scopedDuplicateSources.remove(url)?.stopAccessingSecurityScopedResource()
+        }
+        processingInputs.removeAll(where: urls.contains)
+    }
+
+    func startDuplicateScan() {
+        guard !imageProcessingNavigationBlocked, imageProcessingRoute == .sourceSelection(.scan(.duplicates)),
+              !duplicateSources.isEmpty else { return }
+        imageProcessingSource = .files
+        imageProcessingRoute = .scanResults
+    }
+
+    func discoverDuplicateFiles() async throws -> [URL] {
+        let sources = duplicateSources
+        let recursive = includeDuplicateSubfolders
+        externalScanURLs = []
+        let managed = try managedProcessingLocations()
+        let worker = Task.detached(priority: .userInitiated) {
+            try Self.duplicateFiles(in: sources, recursive: recursive, outside: managed)
+        }
+        let files = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
+        try Task.checkCancellation()
+        guard imageProcessingRoute == .scanResults, scanMode == .duplicates, imageProcessingSource == .files,
+              duplicateSources == sources else { throw CancellationError() }
+        externalScanURLs = files
+        return files
+    }
+
+    nonisolated private static func duplicateFiles(in sources: [URL], recursive: Bool,
+                                                  outside managed: (directories: [URL], files: [URL])) throws -> [URL] {
+        let urls = try DuplicateImageDiscovery.files(in: sources, recursive: recursive, excluding: managed.directories)
+        guard urls.count >= 2 || sources.contains(where: \.hasDirectoryPath) else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请至少选择 2 张图片。")])
+        }
+        try validateExternalProcessingFiles(urls, outside: managed)
+        return urls
+    }
+
+    func startProcessingInputs() async throws {
+        guard case .sourceSelection(let capability) = imageProcessingRoute,
+              !imageProcessingNavigationBlocked, !processingInputs.isEmpty else { return }
+        try Task.checkCancellation()
+        if capability == .scan(.duplicates) {
+            startDuplicateScan()
+            return
+        }
+        let sources = processingInputs
+        if !capability.allowsMultipleInputs {
+            try prepareExternalImages(sources, for: capability)
+            return
+        }
+        let recursive = includeDuplicateSubfolders
+        let managed = try processingExclusions(for: capability, sources: sources)
+        let worker = Task.detached(priority: .userInitiated) {
+            try Self.resolveProcessingInputs(sources, for: capability, recursive: recursive, outside: managed)
+        }
+        let urls = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
+        try Task.checkCancellation()
+        guard imageProcessingRoute == .sourceSelection(capability), !imageProcessingNavigationBlocked,
+              sources == processingInputs, recursive == includeDuplicateSubfolders else { throw CancellationError() }
+        try openExternalImages(urls, for: capability)
     }
 
     func prepareExternalImages(_ sourceURLs: [URL], for capability: ImageProcessingCapability) throws {
         guard !imageProcessingNavigationBlocked else { return }
-        if capability == .gifCompression, sourceURLs.count != 1 {
-            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("GIF 压缩请一次选择一个文件。")])
-        }
-        let isMovie = capability == .gifCompression
-            && UTType(filenameExtension: sourceURLs[0].pathExtension)?.conforms(to: .movie) == true
-        let urls: [URL]
-        if isMovie {
-            guard sourceURLs[0].isFileURL else {
-                throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: sourceURLs[0]])
+        if capability == .gifCompression {
+            guard sourceURLs.count == 1 else {
+                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("GIF 压缩请一次选择一个文件。")])
             }
-            urls = sourceURLs
+            let url = sourceURLs[0]
+            guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
+                try openExternalImages(sourceURLs, for: capability, isMovie: true)
+                return
+            }
+        }
+        let urls = try Self.resolveProcessingInputs(sourceURLs, for: capability, recursive: includeDuplicateSubfolders,
+                                                   outside: processingExclusions(for: capability, sources: sourceURLs))
+        try openExternalImages(urls, for: capability)
+    }
+
+    private func processingExclusions(for capability: ImageProcessingCapability, sources: [URL]) throws
+        -> (directories: [URL], files: [URL]) {
+        switch capability {
+        case .scan, .rename: return try managedProcessingLocations()
+        case .tool, .gifCompression:
+            return sources.contains(where: \.hasDirectoryPath) ? try managedProcessingLocations() : ([], [])
+        }
+    }
+
+    nonisolated private static func resolveProcessingInputs(
+        _ sources: [URL], for capability: ImageProcessingCapability, recursive: Bool,
+        outside managed: (directories: [URL], files: [URL])
+    ) throws -> [URL] {
+        if capability == .scan(.duplicates) {
+            return try duplicateFiles(in: sources, recursive: recursive, outside: managed)
+        }
+        let files: [URL]
+        if capability.allowsMultipleInputs, sources.contains(where: \.hasDirectoryPath) {
+            files = try DuplicateImageDiscovery.files(in: sources, recursive: recursive, excluding: managed.directories)
         } else {
-            urls = try validatedProcessingImages(sourceURLs)
+            files = sources
+        }
+        let urls = try validatedProcessingImages(files)
+        guard urls.count >= capability.minimumInputCount else {
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                capability.minimumInputCount == 1 ? L("请至少选择一张图片。") : L("请至少选择 2 张图片。")])
         }
         switch capability {
-        case .tool(.grid):
-            guard urls.count == 1 else {
-                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                    L("宫格切图仅支持单张图片。")])
-            }
-        case .rename:
-            guard urls.count >= 2 else {
-                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请至少选择 2 张图片。")])
-            }
-            try validateExternalProcessingFiles(urls)
-        case .scan(let mode):
-            guard urls.count >= mode.minimumSelectionCount else {
-                throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                    mode.minimumSelectionCount == 1 ? L("请至少选择一张图片。") : L("请至少选择 2 张图片。")])
-            }
-            try validateExternalProcessingFiles(urls)
+        case .tool(.grid) where urls.count != 1:
+            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("宫格切图仅支持单张图片。")])
+        case .rename, .scan:
+            try validateExternalProcessingFiles(urls, outside: managed)
         case .tool, .gifCompression: break
         }
-        guard !urls.isEmpty else {
-            throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请至少选择一张图片。")])
-        }
-        if capability == .gifCompression, !isMovie { try validateGIFCompressionSource(urls[0]) }
+        return urls
+    }
+
+    private func openExternalImages(_ urls: [URL], for capability: ImageProcessingCapability, isMovie: Bool = false) throws {
+        var destination = capability
         if capability == .tool(.compress), urls.contains(where: { $0.pathExtension.lowercased() == "gif" }) {
             guard urls.count == 1 else {
                 throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("GIF 压缩请一次选择一个文件。")])
             }
-            try validateGIFCompressionSource(urls[0])
-            prepareGIFCompression(at: urls[0], source: .files)
-            return
+            destination = .gifCompression
         }
-        dismissImageProcessing()
+        if destination == .gifCompression, !isMovie { try validateGIFCompressionSource(urls[0]) }
+        if imageProcessingRoute != .sourceSelection(capability) {
+            dismissImageProcessing()
+            section = .imageProcessing
+        }
         imageProcessingSource = .files
-        section = .imageProcessing
-        switch capability {
+        switch destination {
         case .tool(let tool):
             batchExportImages = urls
             protectImageExportSources(urls)
@@ -983,6 +1142,7 @@ final class AppModel: ObservableObject {
             externalScanURLs = urls
             imageProcessingRoute = .scanResults
         case .gifCompression:
+            gifInputCapability = capability
             gifCompression = GIFCompressionModel(sourceURL: urls[0], isMovie: isMovie)
             imageProcessingRoute = .gifCompression
             updateStorageProtection()
@@ -1008,6 +1168,7 @@ final class AppModel: ObservableObject {
 
     private func prepareGIFCompression(at url: URL, source: ImageProcessingSource) {
         dismissImageProcessing()
+        gifInputCapability = .gifCompression
         gifCompression = GIFCompressionModel(sourceURL: url)
         imageProcessingSource = source
         imageProcessingRoute = .gifCompression
@@ -1062,34 +1223,50 @@ final class AppModel: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    private func validateExternalProcessingFiles(_ urls: [URL]) throws {
+    private func managedProcessingLocations() throws -> (directories: [URL], files: [URL]) {
         guard let library else { throw CollectionError.missingAsset }
         try library.reloadImages()
         try library.reloadSessions()
         let directories = [library.root, library.screenshotDirectory, library.recordingDirectory]
             + library.storage.recordingDirectories + library.images.compactMap(\.directory)
-        let roots = Set(directories.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
-        let managed = library.images.map(library.imageURL) + library.videos
-        let managedPaths = Set(managed.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
-        var linkedFiles: [stat] = []
+        return (Array(Set(directories)), library.images.map(library.imageURL) + library.videos)
+    }
+
+    private func validateExternalProcessingFiles(_ urls: [URL]) throws {
+        try Self.validateExternalProcessingFiles(urls, outside: managedProcessingLocations())
+    }
+
+    nonisolated private static func validateExternalProcessingFiles(_ urls: [URL],
+                                         outside managed: (directories: [URL], files: [URL])) throws {
+        let roots = try Set(managed.directories.map {
+            try Task.checkCancellation()
+            return $0.resolvingSymlinksInPath().standardizedFileURL.path
+        })
+        let managedPaths = try Set(managed.files.map {
+            try Task.checkCancellation()
+            return $0.resolvingSymlinksInPath().standardizedFileURL.path
+        })
+        var linkedFiles: [dev_t: Set<ino_t>] = [:]
         for url in urls {
+            try Task.checkCancellation()
             let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-            guard !managedPaths.contains(path), !roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else {
+            guard !managedPaths.contains(path), !isManagedProcessingPath(path, roots: roots) else {
                 throw NSError(domain: "Clipato", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: L("保管箱中的图片请从「截图保管箱」选择。")
                 ])
             }
             let values = try scannedFileValues(at: url)
-            if values.st_nlink > 1 { linkedFiles.append(values) }
+            if values.st_nlink > 1 { linkedFiles[values.st_dev, default: []].insert(values.st_ino) }
         }
         guard !linkedFiles.isEmpty else { return }
-        for url in managed {
+        for url in managed.files {
+            try Task.checkCancellation()
             var values = stat()
             guard lstat(url.path, &values) == 0 else {
                 if errno == ENOENT { continue }
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: url.path])
             }
-            guard !linkedFiles.contains(where: { $0.st_dev == values.st_dev && $0.st_ino == values.st_ino }) else {
+            guard linkedFiles[values.st_dev]?.contains(values.st_ino) != true else {
                 throw NSError(domain: "Clipato", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: L("保管箱中的图片请从「截图保管箱」选择。")
                 ])
@@ -1101,9 +1278,10 @@ final class AppModel: ObservableObject {
         guard !isExporting else {
             throw NSError(domain: "Clipato", code: 1, userInfo: [NSLocalizedDescriptionKey: L("请先完成当前导出。")])
         }
-        let added = try validatedProcessingImages(urls)
         let existing = Set(batchExportImages)
-        batchExportImages.append(contentsOf: added.filter { !existing.contains($0) })
+        let added = try Self.validatedProcessingImages(urls).filter { !existing.contains($0) }
+        batchExportImages.append(contentsOf: added)
+        if imageProcessingSource == .files { retainProcessingInputs(added) }
         protectImageExportSources(added)
     }
 
@@ -1115,14 +1293,17 @@ final class AppModel: ObservableObject {
         updateStorageProtection()
     }
 
-    private func validatedProcessingImages(_ urls: [URL]) throws -> [URL] {
+    nonisolated private static func validatedProcessingImages(_ urls: [URL]) throws -> [URL] {
         var seen: Set<URL> = []
         var images: [URL] = []
         for url in urls {
+            try Task.checkCancellation()
             guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  CGImageSourceGetStatus(source) == .statusComplete,
-                  CGImageSourceGetCount(source) > 0 else { throw LibraryError.unreadableImage(url.lastPathComponent) }
+            try autoreleasepool {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      CGImageSourceGetStatus(source) == .statusComplete,
+                      CGImageSourceGetCount(source) > 0 else { throw LibraryError.unreadableImage(url.path) }
+            }
             if seen.insert(url).inserted { images.append(url) }
         }
         return images
@@ -1380,9 +1561,9 @@ final class AppModel: ObservableObject {
         selectImageProcessingSource(.rename)
     }
 
-    func selectImageProcessingSource(_ capability: ImageProcessingCapability) {
+    func selectImageProcessingSource(_ capability: ImageProcessingCapability, keepingInputs: Bool = false) {
         guard !imageProcessingNavigationBlocked, capability != .rename || !recordingBusy else { return }
-        dismissImageProcessing()
+        dismissImageProcessing(keepingInputs: keepingInputs && capability.inputError(for: processingInputs) == nil)
         if case .scan(let mode) = capability { scanMode = mode }
         imageProcessingRoute = .sourceSelection(capability)
         section = .imageProcessing
@@ -1390,7 +1571,7 @@ final class AppModel: ObservableObject {
 
     func chooseVaultImageProcessing(_ capability: ImageProcessingCapability) {
         guard !imageProcessingNavigationBlocked else { return }
-        dismissImageProcessing()
+        if imageProcessingRoute != .sourceSelection(capability) { dismissImageProcessing() }
         imageProcessingSource = .vault
         section = .imageProcessing
         switch capability {
@@ -1409,38 +1590,54 @@ final class AppModel: ObservableObject {
 
     func returnToImageProcessingInput() {
         guard !imageProcessingNavigationBlocked else { return }
+        let capability: ImageProcessingCapability
         switch imageProcessingRoute {
+        case .toolSelection(let tool): capability = .tool(tool)
+        case .gifSelection: capability = .gifCompression
+        case .renameSelection: capability = .rename
+        case .scanSelection: capability = .scan(scanMode)
         case .gifCompression:
-            if imageProcessingSource == .vault { chooseVaultImageProcessing(.gifCompression) }
-            else { selectImageProcessingSource(.gifCompression) }
+            if imageProcessingSource == .vault {
+                chooseVaultImageProcessing(.gifCompression)
+                return
+            }
+            capability = gifInputCapability
+            closeGIFCompression()
         case .processing(let tool):
-            guard imageProcessingSource == .vault else {
-                selectImageProcessingSource(.tool(tool))
+            capability = .tool(tool)
+            if imageProcessingSource == .vault {
+                let urls = Set(batchExportImages)
+                if let library {
+                    selected = Set(library.images.filter { urls.contains(library.imageURL($0)) }.map(\.id))
+                }
+                chooseVaultImageProcessing(capability)
                 return
             }
-            let urls = Set(batchExportImages)
-            if let library {
-                selected = Set(library.images.filter { urls.contains(library.imageURL($0)) }.map(\.id))
-            }
-            chooseVaultImageProcessing(.tool(tool))
+            dismissImageExport()
         case .renamePreview:
-            guard imageProcessingSource == .vault else {
-                selectImageProcessingSource(.rename)
+            capability = .rename
+            if imageProcessingSource == .vault {
+                guard batchRenameAssets.allSatisfy({ if case .image = $0 { return true }; return false }) else { return }
+                selected = Set(batchRenameAssets.compactMap { if case .image(let id) = $0 { return id }; return nil })
+                chooseVaultImageProcessing(capability)
                 return
             }
-            guard batchRenameAssets.allSatisfy({ if case .image = $0 { return true }; return false }) else { return }
-            selected = Set(batchRenameAssets.compactMap { if case .image(let id) = $0 { return id }; return nil })
-            chooseVaultImageProcessing(.rename)
+            externalRenameURLs = []
         case .scanResults:
+            capability = .scan(scanMode)
             if imageProcessingSource == .vault {
                 selected = Set(scanAssets.compactMap { if case .image(let id) = $0 { return id }; return nil })
-                chooseVaultImageProcessing(.scan(scanMode))
-            } else { selectImageProcessingSource(.scan(scanMode)) }
-        default: break
+                chooseVaultImageProcessing(capability)
+                return
+            }
+            externalScanURLs = []
+        case .sourceSelection, nil: return
         }
+        imageProcessingSource = nil
+        imageProcessingRoute = .sourceSelection(capability)
     }
 
-    func dismissImageProcessing() {
+    func dismissImageProcessing(keepingInputs: Bool = false) {
         guard !imageProcessingNavigationBlocked else { return }
         closeGIFCompression()
         dismissImageExport()
@@ -1448,6 +1645,7 @@ final class AppModel: ObservableObject {
         scanAssets = []
         externalRenameURLs = []
         externalScanURLs = []
+        if !keepingInputs && !processingInputs.isEmpty { removeProcessingSources(Set(processingInputs)) }
         imageProcessingSource = nil
         imageProcessingRoute = nil
     }
@@ -1516,16 +1714,55 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func trashScannedFiles(_ urls: [URL]) throws {
-        let permitted = Set(externalScanURLs)
+    func trashScannedFiles(_ urls: [URL], groups: [DuplicateFileGroup], values: [URL: stat],
+                           trash: @escaping @Sendable (URL) throws -> Void = {
+                               try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+                           }) async throws {
+        let targets = Set(urls)
+        let scope = Set(externalScanURLs)
+        let required = Set(groups.flatMap(\.urls))
         guard imageProcessingRoute == .scanResults, imageProcessingSource == .files,
-              !urls.isEmpty, urls.allSatisfy(permitted.contains) else { throw CollectionError.missingAsset }
-        try validateExternalProcessingFiles(urls)
-        defer { if let library { Task { await library.clearThumbnails() } } }
-        for url in urls {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            externalScanURLs.removeAll { $0 == url }
+              !targets.isEmpty, targets.count == urls.count, targets.isSubset(of: required),
+              required.isSubset(of: scope), required.allSatisfy({ values[$0] != nil }),
+              scanMode == .similarImages || (scanMode == .duplicates && DuplicateSelection.canTrash(targets, in: groups))
+        else { throw CollectionError.missingAsset }
+
+        let managed = try managedProcessingLocations()
+        let worker = Task.detached(priority: .userInitiated) {
+            try Self.validateExternalProcessingFiles(urls, outside: managed)
+            try FileDuplicateStep.verify(groups: groups)
+            var keepers: [URL: URL] = [:]
+            for group in groups {
+                let keeper = group.urls.first { !targets.contains($0) }
+                for url in group.urls {
+                    try Task.checkCancellation()
+                    try validateScannedFile(at: url, against: values[url]!)
+                    if targets.contains(url) { keepers[url] = keeper }
+                }
+            }
+
+            // A volume can refuse a move mid-batch. Publish only files that actually reached Trash.
+            var moved: Set<URL> = []
+            let result = Result<Void, Error> {
+                for url in urls {
+                    try Task.checkCancellation()
+                    if let keeper = keepers[url] { try validateScannedFile(at: keeper, against: values[keeper]!) }
+                    try validateScannedFile(at: url, against: values[url]!)
+                    try trash(url)
+                    moved.insert(url)
+                }
+            }
+            return (moved, result)
         }
+        let (moved, result) = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
+        if !moved.isEmpty {
+            externalScanURLs.removeAll(where: moved.contains)
+            removeProcessingSources(moved)
+            await library?.clearThumbnails()
+        }
+        try result.get()
     }
 
     func toggleRecording() {
@@ -1545,6 +1782,7 @@ final class AppModel: ObservableObject {
         guard !clearingLibraryData, !recordingBusy, fixedCaptureRegion == nil, recorder.isRecording || !capturing else { return }
         let isGIFRecording = recorder.isRecording ? recorder.mode == .gif : gif
         recordingBusy = true
+        if !recorder.isRecording { shortcuts.trackingMenu?.cancelTrackingWithoutAnimation() }
         section = .recordings
         selectingRecordingRegion = !recorder.isRecording
         if selectingRecordingRegion {

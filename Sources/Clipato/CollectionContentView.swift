@@ -1,4 +1,5 @@
 import AppKit
+import QuickLook
 import SwiftUI
 
 struct CollectionContentView: View {
@@ -94,7 +95,7 @@ struct CollectionContentView: View {
 
     private var observedContent: some View {
         content
-            .background(SystemImagePreview(url: previewURL, urls: previewURLs))
+            .quickLookPreview(previewURL, in: previewedID == nil ? [] : previewURLs)
             .onChange(of: library.images) { previous, current in
                 let renames = renamedImageURLs(previous: previous, current: current, imageURL: library.imageURL)
                 fileInfo = remappingAssetMetadata(fileInfo, renames: renames)
@@ -443,13 +444,13 @@ struct CollectionContentView: View {
 
     private var previewURL: Binding<URL?> {
         Binding(get: {
-            guard let previewedID, let item = library.images.first(where: { $0.id == previewedID }) else { return nil }
+            guard let previewedID, visibleAssets.contains(.image(previewedID)), let item = images[previewedID] else { return nil }
             return library.imageURL(item)
         }, set: { url in
             guard let url else { previewedID = nil; return }
             for case .image(let id) in visibleAssets {
                 guard let item = images[id], library.imageURL(item) == url else { continue }
-                previewImage(id)
+                if id != previewedID { previewImage(id) }
                 return
             }
         })

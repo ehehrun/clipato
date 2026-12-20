@@ -39,44 +39,22 @@ struct VaultImagePickerView: View {
     var body: some View {
         let visibleIDs = visibleItems.map(\.id)
         let selectedImages = eligibleImages.filter { selected.contains($0.id) }
-        let allVisibleSelected = !visibleIDs.isEmpty && Set(visibleIDs).isSubset(of: selected)
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(gifOnly ? L("选择 GIF") : L("选择保管箱图片")).consoleFont(16, weight: .semibold)
-                Spacer(minLength: 8)
-                if allowsMultipleSelection {
-                    Button(allVisibleSelected ? L("取消全选") : L("全选")) {
-                        anchor = nil
-                        if allVisibleSelected { selected.subtract(visibleIDs) }
-                        else { selected.formUnion(visibleIDs) }
-                        gridFocused = true
-                    }
-                    .buttonStyle(QuietButtonStyle()).disabled(visibleItems.isEmpty)
-                }
-            }
-            .padding(20)
-            ViewThatFits(in: .horizontal) {
-                filterControls
-                ScrollView(.horizontal) {
-                    filterControls.fixedSize(horizontal: true, vertical: false)
-                }.scrollIndicators(.hidden)
-            }
-            .frame(height: 28 * max(1, fontScale))
-            .padding(.horizontal, 20).padding(.bottom, 14)
+            toolbar(visibleIDs: visibleIDs)
+                .padding(.horizontal, 24).padding(.vertical, 16)
             if let fileInfoError {
-                Label(fileInfoError, systemImage: "exclamationmark.triangle")
+                Label(fileInfoError, systemImage: "exclamationmark.triangle.fill")
                     .consoleFont(11).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.bottom, 12)
+                    .padding(.horizontal, 24).padding(.bottom, 14)
             }
-            Divider().overlay(Palette.line)
             if visibleItems.isEmpty {
-                ContentUnavailableView(collectionFilter == .unfiled ? L("没有匹配的未归类图片") : L("没有匹配的图片"),
-                                       systemImage: "photo.on.rectangle", description: Text(collectionFilter == .unfiled
-                                           ? L("加入收藏夹的图片仍保留在「全部」中，也可调整标签或搜索条件。")
-                                           : L("试试其他标签或搜索条件。")))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProcessingEmptyState(symbol: "photo.on.rectangle",
+                                     title: collectionFilter == .unfiled ? L("没有匹配的未归类图片") : L("没有匹配的图片"),
+                                     detail: collectionFilter == .unfiled
+                                         ? L("加入收藏夹的图片仍保留在「全部」中，也可调整标签或搜索条件。")
+                                         : L("试试其他标签或搜索条件。"))
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: displayMode == .imagesOnly ? 3 : 16) {
@@ -92,8 +70,7 @@ struct VaultImagePickerView: View {
                                       }, edit: nil)
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, displayMode == .imagesOnly ? 12 : 20)
+                    .padding(.horizontal, 24).padding(.bottom, 16)
                 }
                 .focusable(allowsMultipleSelection)
                 .focused($gridFocused)
@@ -102,31 +79,31 @@ struct VaultImagePickerView: View {
                     anchor = nil
                 } : nil)
             }
-            Divider().overlay(Palette.line)
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("已选 \(selectedImages.count) 张"))
+                        .consoleFont(12, weight: .semibold).monospacedDigit()
                     if minimumSelectionCount > 1 && selectedImages.count < minimumSelectionCount {
                         Label(L("请至少选择 \(minimumSelectionCount) 张图片。"), systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Palette.warning).fontWeight(.semibold)
+                            .consoleFont(11, weight: .semibold).foregroundStyle(Palette.warning)
+                            .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("vault-image-picker-selection-warning")
                     }
                 }
-                .consoleFont(11).foregroundStyle(Palette.muted)
                 Spacer(minLength: 8)
                 Button(L("取消"), action: onCancel)
-                    .buttonStyle(QuietButtonStyle())
+                    .buttonStyle(QuietButtonStyle()).fixedSize()
                 Button(gifOnly ? L("使用所选 GIF") : L("使用所选图片")) {
                     onChoose(sortedImages(selectedImages))
                 }
-                .buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
+                .buttonStyle(AccentButtonStyle()).fixedSize().keyboardShortcut(.defaultAction)
                 .disabled(selectedImages.count < minimumSelectionCount || (!allowsMultipleSelection && selectedImages.count != 1))
             }
-            .padding(20)
+            .processingFooter()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("vault-image-picker")
-        .foregroundStyle(Palette.foreground).background(Palette.background)
+        .foregroundStyle(Palette.foreground).background(Palette.background).tint(Palette.accent)
         .environment(\.locale, LanguageSettings.shared.locale)
         .focusEffectDisabled()
         .onAppear {
@@ -155,6 +132,38 @@ struct VaultImagePickerView: View {
         }
     }
 
+    private func toolbar(visibleIDs: [UUID]) -> some View {
+        let allVisibleSelected = !visibleIDs.isEmpty && visibleIDs.allSatisfy(selected.contains)
+        let displayControls = HStack(spacing: 10) {
+            VaultDisplayModePicker(selection: $displayMode)
+            Text(L("\(visibleItems.count) 张")).consoleFont(11).foregroundStyle(Palette.muted).monospacedDigit()
+            if allowsMultipleSelection {
+                Button(allVisibleSelected ? L("取消全选") : L("全选")) {
+                    anchor = nil
+                    if allVisibleSelected { selected.subtract(visibleIDs) }
+                    else { selected.formUnion(visibleIDs) }
+                    gridFocused = true
+                }
+                .buttonStyle(QuietButtonStyle()).disabled(visibleItems.isEmpty)
+            }
+        }.fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                filterControls
+                Spacer(minLength: 0)
+                displayControls
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                ScrollView(.horizontal) {
+                    filterControls.fixedSize(horizontal: true, vertical: false)
+                }
+                .scrollIndicators(.hidden)
+                .frame(height: 28 * max(1, fontScale))
+                displayControls
+            }
+        }
+    }
+
     private var filterControls: some View {
         HStack(spacing: 8) {
             VaultImageFilterControls(query: $query, collectionFilter: $collectionFilter,
@@ -166,9 +175,6 @@ struct VaultImagePickerView: View {
             }
             .buttonStyle(.plain).disabled(refreshingFileInfo)
             .help(L("重新读取文件大小；连接外置磁盘后可重试")).accessibilityLabel(L("刷新文件大小"))
-            Spacer(minLength: 0)
-            VaultDisplayModePicker(selection: $displayMode)
-            Text(L("\(visibleItems.count) 张")).consoleFont(12).foregroundStyle(Palette.muted).fixedSize()
         }
     }
 
