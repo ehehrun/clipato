@@ -89,6 +89,9 @@ final class MarkupDeletionTests: XCTestCase {
                 XCTAssertEqual(view.annotations.count, 1)
                 let selection = view.selection
                 click(hit, in: view)
+                if tool == .text {
+                    try control("annotation-text-input", in: view, as: AnnotationTextEditor.self).cancelOperation(nil)
+                }
                 delete(code, in: view)
                 XCTAssertTrue(view.annotations.isEmpty, "\(tool) must respond to key \(code)")
                 XCTAssertEqual(view.selection, selection)
@@ -166,7 +169,6 @@ final class MarkupDeletionTests: XCTestCase {
         editor.finish(commit: true)
         XCTAssertEqual(view.annotations.count, 1)
         XCTAssertEqual(view.annotations[0].text, "文字A")
-        click(textPoint(view.annotations[0], in: view), in: view)
         delete(in: view)
         XCTAssertTrue(view.annotations.isEmpty)
     }

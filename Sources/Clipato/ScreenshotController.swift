@@ -19,7 +19,6 @@ final class ScreenshotController: ObservableObject {
     private var isCapturing = false
     private var selectionRequestID: UUID?
     private var selectionCancelled = false
-    private var selectionError: Error?
     private var selectionWindows: [NSWindow] = []
     private var selectionContinuation: CheckedContinuation<Selection?, Never>?
     private var pinnedPanels: [UUID: PinnedImagePanel] = [:]
@@ -81,7 +80,6 @@ final class ScreenshotController: ObservableObject {
         let requestID = UUID()
         selectionRequestID = requestID
         selectionCancelled = false
-        selectionError = nil
         defer {
             selectionRequestID = nil
             isCapturing = false
@@ -133,7 +131,7 @@ final class ScreenshotController: ObservableObject {
 
                 // Freeze the menu and its occlusion before releasing pointer tracking to the selection panel.
                 trackingMenu?.cancelTrackingWithoutAnimation()
-                let selection = await withCheckedContinuation { continuation in
+                return await withCheckedContinuation { continuation in
                     selectionContinuation = continuation
                     let window = SelectionWindow(contentRect: screen.frame)
                     window.animationBehavior = .none
@@ -146,11 +144,6 @@ final class ScreenshotController: ObservableObject {
                                              initialFullScreen: initialFullScreen, recordingMode: recordingMode,
                                              capturesSystemAudio: capturesSystemAudio, gifSettings: gifSettings,
                                              tag: tag, allowsTagSelection: allowsTagSelection, windowTargets: windowTargets)
-                    view.onRenderError = { [weak self] error in
-                        guard let self, self.selectionRequestID == requestID else { return }
-                        self.selectionError = error
-                        self.finishSelection(nil)
-                    }
                     view.onFinish = { [weak self, weak view] rect, action in
                         guard let view else { return }
                         self?.finishSelection(rect.map { (screen: screen, image: image, pixelRect: $0, annotations: view.annotations,
@@ -164,8 +157,6 @@ final class ScreenshotController: ObservableObject {
                     window.makeFirstResponder(view)
                     view.updateCursor(force: true)
                 }
-                if let selectionError { throw selectionError }
-                return selection
             } catch {
                 guard !selectionCancelled, !Task.isCancelled else { return nil }
                 throw ScreenCapturePermission.localizedError(error)

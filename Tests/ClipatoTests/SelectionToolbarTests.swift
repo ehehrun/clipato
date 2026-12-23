@@ -59,7 +59,82 @@ final class SelectionToolbarTests: XCTestCase {
         let mosaic: NSButton = try control("mosaic", in: view)
         XCTAssertTrue(text.image === AnnotationTool.text.image)
         XCTAssertTrue(mosaic.image === AnnotationTool.mosaic.image)
+        XCTAssertEqual(mosaic.image?.size, NSSize(width: 16, height: 16))
+        XCTAssertTrue(try XCTUnwrap(mosaic.image).isTemplate)
+        XCTAssertEqual(mosaic.accessibilityLabel(), L("毛玻璃打码"))
         XCTAssertNil(view.window)
+    }
+
+    func testPenSliderSitsUnderItsButtonWithoutResizingToolbarOrInterceptingSelection() throws {
+        let view = try makeView()
+        let region = view.selection
+        let toolbar: NSView = try control("selection-toolbar", in: view)
+        let originalFrame = toolbar.frame
+        try press("pen", in: view)
+        try assertToolbarFits(in: view)
+        let pen: NSButton = try control("pen", in: view)
+        let options: NSView = try control("pen-options", in: view)
+        let slider: NSSlider = try control("pen-width", in: view)
+        XCTAssertFalse(options.isHidden)
+        XCTAssertTrue(slider.isDescendant(of: options))
+        XCTAssertEqual(toolbar.frame, originalFrame)
+        XCTAssertEqual(options.frame.midX, view.convert(pen.bounds, from: pen).midX, accuracy: 1)
+        XCTAssertGreaterThan(options.frame.minY, toolbar.frame.maxY)
+        XCTAssertTrue(view.bounds.contains(options.frame))
+        let center = CGPoint(x: slider.bounds.midX, y: slider.bounds.midY)
+        let hit = options.hitTest(slider.convert(center, to: options.superview))
+        XCTAssertTrue(hit === slider || hit?.isDescendant(of: slider) == true)
+
+        click(CGPoint(x: options.frame.minX + 2, y: options.frame.minY + 2), in: view)
+        XCTAssertEqual(view.selection, region)
+        XCTAssertTrue(view.annotations.isEmpty)
+        try press("color", in: view)
+        XCTAssertTrue(options.isHidden)
+        try press("color-4", in: view)
+        XCTAssertFalse(options.isHidden)
+        let preview = try XCTUnwrap(slider.superview as? StrokeWidthControl)
+        XCTAssertEqual(preview.color, .systemBlue)
+        try press("rectangle", in: view)
+        XCTAssertTrue(options.isHidden)
+    }
+
+    func testPenSliderMovesAboveToolbarNearBottomOfDisplay() throws {
+        let view = try makeView()
+        drag(from: CGPoint(x: 30, y: 40), to: CGPoint(x: 740, y: 580), in: view)
+        try press("pen", in: view)
+        view.layoutSubtreeIfNeeded()
+        let toolbar: NSView = try control("selection-toolbar", in: view)
+        let options: NSView = try control("pen-options", in: view)
+        XCTAssertFalse(options.isHidden)
+        XCTAssertLessThan(options.frame.maxY, toolbar.frame.minY)
+        XCTAssertTrue(view.bounds.contains(options.frame))
+    }
+
+    func testPenWidthAppliesOnlyToNewStrokesAtRetinaScale() throws {
+        let view = try makeView()
+        try press("pen", in: view)
+        let slider: NSSlider = try control("pen-width", in: view)
+        XCTAssertTrue(slider.isContinuous)
+        XCTAssertTrue(slider.refusesFirstResponder)
+        XCTAssertEqual(slider.numberOfTickMarks, 0)
+        XCTAssertFalse(slider.allowsTickMarkValuesOnly)
+        XCTAssertEqual(slider.minValue, 1)
+        XCTAssertEqual(slider.maxValue, 32)
+        XCTAssertEqual(slider.doubleValue, 2)
+        drag(from: CGPoint(x: 130, y: 110), to: CGPoint(x: 300, y: 110), in: view)
+
+        slider.doubleValue = 12.25
+        send(slider)
+        drag(from: CGPoint(x: 130, y: 170), to: CGPoint(x: 300, y: 170), in: view)
+        try press("rectangle", in: view)
+        drag(from: CGPoint(x: 130, y: 230), to: CGPoint(x: 300, y: 300), in: view)
+        XCTAssertEqual(view.annotations.map(\.tool), [.pen, .pen, .rectangle])
+        XCTAssertEqual(view.annotations.map(\.width), [4, 24.5, 4])
+        try press("pen", in: view)
+        NotificationCenter.default.post(name: .clipatoLanguageDidChange, object: nil)
+        let refreshed: NSSlider = try control("pen-width", in: view)
+        XCTAssertFalse(refreshed.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(refreshed.doubleValue, 12.25)
     }
 
     func testAllToolbarModesKeepCompactControlsInsideTheirBoundsAfterLanguageRefresh() throws {
@@ -394,38 +469,42 @@ final class SelectionToolbarTests: XCTestCase {
         XCTAssertEqual(view.annotations, originals)
     }
 
-    func testMosaicDotUsesSourcePixelBrushWidthAndIndependentBlockSize() throws {
+    func testRedactionDotUsesSourcePixelBrushWidthWithoutBlockSizeControl() throws {
         let view = try makeView()
         try press("mosaic", in: view)
         let shape: NSSegmentedControl = try control("mosaic-shape", in: view)
         shape.selectedSegment = MosaicShape.allCases.firstIndex(of: .brush)!
         send(shape)
-        let brush: NSPopUpButton = try control("mosaic-brush-size", in: view)
-        let blocks: NSPopUpButton = try control("mosaic-block-size", in: view)
-        brush.selectItem(withTitle: "48 pt")
+        let brush: NSSlider = try control("mosaic-brush-size", in: view)
+        XCTAssertNil(find("mosaic-block-size", in: view))
+        XCTAssertTrue(brush.isContinuous)
+        XCTAssertTrue(brush.refusesFirstResponder)
+        XCTAssertEqual(brush.numberOfTickMarks, 0)
+        XCTAssertFalse(brush.allowsTickMarkValuesOnly)
+        XCTAssertEqual(brush.minValue, 8)
+        XCTAssertEqual(brush.maxValue, 96)
+        XCTAssertEqual(brush.doubleValue, 24)
+        brush.doubleValue = 48.5
         send(brush)
-        blocks.selectItem(withTitle: "24 px")
-        send(blocks)
         click(CGPoint(x: 130, y: 110), in: view)
 
         XCTAssertEqual(view.annotations.count, 1)
         let dot = try XCTUnwrap(view.annotations.first)
         XCTAssertEqual(dot.tool, .mosaic)
         XCTAssertEqual(dot.mosaicShape, .brush)
-        XCTAssertEqual(dot.width, 96)
-        XCTAssertEqual(dot.mosaicSize, 24)
+        XCTAssertEqual(dot.width, 97)
         XCTAssertTrue(dot.isDrawable)
         XCTAssertTrue(dot.points.allSatisfy { $0 == CGPoint(x: 100, y: 100) })
-        XCTAssertEqual(dot.mosaicMask.boundingBoxOfPath, CGRect(x: 52, y: 52, width: 96, height: 96))
+        XCTAssertEqual(dot.mosaicMask.boundingBoxOfPath, CGRect(x: 51.5, y: 51.5, width: 97, height: 97))
     }
 
     func testMosaicShapePickerSwitchesBetweenRectangleAndBrush() throws {
         let view = try makeView()
         try press("mosaic", in: view)
         let shape: NSSegmentedControl = try control("mosaic-shape", in: view)
-        let brush: NSPopUpButton = try control("mosaic-brush-size", in: view)
+        let brush: NSSlider = try control("mosaic-brush-size", in: view)
         XCTAssertEqual(shape.selectedSegment, MosaicShape.allCases.firstIndex(of: .rectangle))
-        XCTAssertFalse(brush.isEnabled)
+        XCTAssertTrue(brush.isHiddenOrHasHiddenAncestor || !brush.isEnabled)
         drag(from: CGPoint(x: 130, y: 110), to: CGPoint(x: 250, y: 200), in: view)
         XCTAssertEqual(view.annotations.count, 1)
         let rectangle = try XCTUnwrap(view.annotations.first)
@@ -436,6 +515,7 @@ final class SelectionToolbarTests: XCTestCase {
 
         shape.selectedSegment = MosaicShape.allCases.firstIndex(of: .brush)!
         send(shape)
+        XCTAssertFalse(brush.isHiddenOrHasHiddenAncestor)
         XCTAssertTrue(brush.isEnabled)
         click(CGPoint(x: 500, y: 200), in: view)
         XCTAssertEqual(view.annotations.count, 2)

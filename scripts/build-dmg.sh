@@ -85,7 +85,7 @@ codesign --verify --all-architectures --strict --verbose=2 "$payload_dir/Clipato
 hdiutil create -fs HFS+ -format UDZO -volname Clipato -nospotlight \
     -srcfolder "$payload_dir" "$work_dir/$image_name"
 if [ "$channel" = direct ]; then
-    signing_identity="$(sed -n 's/^Signing identity: //p' "$work_dir/build.log")"
+    signing_identity="$(cat "$stage_dir/signing-identity")"
     [[ "$signing_identity" =~ ^[0-9A-Fa-f]{40}$ ]] || fail '构建未返回有效签名身份。'
     codesign --force --timestamp --sign "$signing_identity" "$work_dir/$image_name"
     codesign --verify --strict --verbose=2 "$work_dir/$image_name"
@@ -102,6 +102,12 @@ entries=("$mount_dir"/*)
 [ -L "$mount_dir/Applications" ] && [ "$(readlink "$mount_dir/Applications")" = /Applications ] || fail '应用程序安装入口无效。'
 [ -x "$mounted_app/Contents/MacOS/Clipato" ] || fail '包内程序不可执行。'
 codesign --verify --all-architectures --strict --verbose=2 "$mounted_app"
+if [ "$channel" = development ]; then
+    pin="$(cat "$project_dir/.framevault-signing-identity")"
+    codesign --verify --all-architectures -R="certificate leaf = H\"$pin\"" "$mounted_app" \
+        || fail '安装包内的应用未使用固定的 Apple Development 证书。'
+    printf '%s\n' 'Verified: pinned Apple Development certificate'
+fi
 diff -qr "$stage_app" "$mounted_app"
 unexpected_files="$(find "$mounted_app" \( -name '*.dSYM' -o -name '*.swift' -o -name '*.swiftmodule' -o -name '*.a' \) -print)"
 [ -z "$unexpected_files" ] || fail "磁盘映像中含有开发文件：$unexpected_files"

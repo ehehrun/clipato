@@ -18,6 +18,7 @@ CLAUDE.md
 *.log
 
 # Credentials and signing material
+/.framevault-signing-identity
 .env
 .env.*
 !.env.example

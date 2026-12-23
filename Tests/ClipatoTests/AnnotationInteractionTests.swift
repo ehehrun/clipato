@@ -81,6 +81,7 @@ final class AnnotationInteractionTests: XCTestCase {
         view.mouseDragged(with: event(.leftMouseDragged, at: end, in: view))
         XCTAssertEqual(view.annotations, [original], "Drag preview must not replace the committed annotation before release")
         view.mouseUp(with: event(.leftMouseUp, at: end, in: view))
+        XCTAssertFalse(view.subviews.contains { $0 is AnnotationTextEditor })
         var expected = original
         expected.points = [CGPoint(x: 240, y: 180)]
         XCTAssertEqual(view.annotations, [expected], "Only the text position should change, preserving content, font, width, and color")
@@ -93,6 +94,30 @@ final class AnnotationInteractionTests: XCTestCase {
         try press("undo", in: view)
         try press("undo", in: view)
         XCTAssertTrue(view.annotations.isEmpty)
+    }
+
+    func testSingleClickReeditsScreenshotTextOnReleaseDespitePointerJitter() throws {
+        for offset in [CGFloat.zero, 1] {
+            let view = try view()
+            let original = try addText("原有文字", in: view)
+            let start = textPoint(original, in: view)
+            let end = CGPoint(x: start.x + offset, y: start.y)
+            view.mouseDown(with: event(.leftMouseDown, at: start, in: view))
+            if offset > 0 { view.mouseDragged(with: event(.leftMouseDragged, at: end, in: view)) }
+            XCTAssertFalse(view.subviews.contains { $0 is AnnotationTextEditor })
+            view.mouseUp(with: event(.leftMouseUp, at: end, in: view))
+
+            let editor = try control("annotation-text-input", in: view, as: AnnotationTextEditor.self)
+            XCTAssertEqual(editor.annotation, original)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+            var expected = original
+            expected.text = "原有测试文字"
+            editor.insertText("测试", replacementRange: NSRange(location: NSNotFound, length: 0))
+            editor.finish(commit: true)
+            XCTAssertEqual(view.annotations, [expected])
+            try press("undo", in: view)
+            XCTAssertEqual(view.annotations, [original])
+        }
     }
 
     func testSelectingTextWithoutMovementDoesNotAddHistory() throws {

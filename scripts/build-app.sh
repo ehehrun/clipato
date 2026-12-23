@@ -56,7 +56,7 @@ require_application_stopped() {
     fi
 }
 
-identity_file="$project_dir/.build/framevault-signing-identity"
+identity_file="$project_dir/.framevault-signing-identity"
 if [ "$channel" = adhoc ]; then
     signing_identity=-
 else
@@ -78,11 +78,12 @@ else
         fail "当前进程未取得可用的 $identity_kind 签名身份，不能构建 $channel 渠道。"
     fi
     if [ -z "$signing_identity" ]; then
-        signing_identity="$(printf '%s\n' "$eligible_identities" | sed -n '1p')"
+        [[ "$eligible_identities" != *$'\n'* ]] || fail "有多个可用的 $identity_kind 证书，请用 FRAMEVAULT_SIGNING_IDENTITY 指定一个证书的 40 位 SHA-1 指纹。"
+        signing_identity="$eligible_identities"
     else
         signing_identity="$(printf '%s' "$signing_identity" | tr '[:lower:]' '[:upper:]')"
     fi
-    printf '%s\n' "$eligible_identities" | grep -Fqx "$signing_identity" || fail "指定或已缓存的身份不是可用的 $identity_kind 证书；请显式选择有效 SHA-1 指纹。"
+    printf '%s\n' "$eligible_identities" | grep -Fqx "$signing_identity" || fail "指定或已保存的 $identity_kind 证书不可用，请用 FRAMEVAULT_SIGNING_IDENTITY 指定有效证书。"
 fi
 
 binary_dirs=()
@@ -182,7 +183,6 @@ if [ "$channel" != adhoc ]; then
         *'cdhash '*) fail '签名仍以构建哈希作为指定要求，无法稳定保留屏幕录制授权。' ;;
     esac
 fi
-printf '%s\n' "$signing_identity" > "$stage_dir/signing-identity"
 codesign --display --entitlements - --xml "$stage_app" > "$stage_dir/entitlements.plist"
 if [ -s "$stage_dir/entitlements.plist" ]; then
     plutil -convert json -o - "$stage_dir/entitlements.plist" | /usr/bin/python3 -c '
@@ -209,15 +209,24 @@ ditto "$stage_dir/Clipato.app.dSYM" "$symbol_archive/Clipato.app.dSYM"
 rm -rf "$stage_dir/Clipato.app.dSYM"
 rm "$stage_dir/symbols.txt"
 
-if "$stage_only"; then
-    trap - EXIT
-    printf 'Staged: %s\nSymbols: %s\nSigning identity: %s\n' "$stage_app" "$symbol_archive/Clipato.app.dSYM" "$signing_identity"
-    exit 0
+if ! "$stage_only"; then
+    # Swap complete bundles atomically; the old application stays intact until signing succeeds.
+    require_application_stopped
+    swift "$project_dir/scripts/install-built-app.swift" "$stage_app" "$app_dir"
+    mv -f "$stage_dir/clipato" "$project_dir/dist/clipato"
 fi
 
-# Swap complete bundles atomically; the old application stays intact until signing succeeds.
-require_application_stopped
-swift "$project_dir/scripts/install-built-app.swift" "$stage_app" "$app_dir"
-mv -f "$stage_dir/clipato" "$project_dir/dist/clipato"
-mv -f "$stage_dir/signing-identity" "$identity_file"
-printf 'Built: %s\nSymbols: %s\nSigning identity: %s\n' "$app_dir" "$symbol_archive/Clipato.app.dSYM" "$signing_identity"
+# DMGs are built with --stage-only and must pin the same identity as local app builds.
+if [ "$channel" = development ] && { [ ! -f "$identity_file" ] || [ "${FRAMEVAULT_SIGNING_IDENTITY+x}" = x ]; }; then
+    (umask 077; printf '%s\n' "$signing_identity" > "$stage_dir/signing-identity")
+    mv -f "$stage_dir/signing-identity" "$identity_file"
+elif [ "$channel" = direct ] && "$stage_only"; then
+    printf '%s\n' "$signing_identity" > "$stage_dir/signing-identity"
+fi
+if "$stage_only"; then
+    trap - EXIT
+    printf 'Staged: %s\n' "$stage_app"
+else
+    printf 'Built: %s\n' "$app_dir"
+fi
+printf 'Symbols: %s\n' "$symbol_archive/Clipato.app.dSYM"

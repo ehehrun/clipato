@@ -23,6 +23,6 @@ If the function keys control brightness or volume, hold `Fn` as you press them.
 
 ## Build from source
 
-With Xcode and Swift 6 installed, run `./scripts/build-app.sh --stage-only --channel adhoc` from the project root. The `Staged` line shows the path to the Universal app.
+With Xcode, Swift 6 and an Apple Development certificate, run `./scripts/build-app.sh --stage-only` from the project root. The `Staged` line shows the Universal app path. [Local builds](.github/RELEASING.md) reuse the same signing certificate.
 
 [MIT License](LICENSE) © 2026 ehehrun · [libwebp license](Vendor/libwebp/COPYING) · [Patent grant](Vendor/libwebp/PATENTS)

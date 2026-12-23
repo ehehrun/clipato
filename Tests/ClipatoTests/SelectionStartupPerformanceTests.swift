@@ -41,7 +41,6 @@ final class SelectionStartupPerformanceTests: XCTestCase {
                 }
                 defer {
                     view.onFinish = nil
-                    view.onRenderError = nil
                     window.contentView = nil
                     window.close()
                 }

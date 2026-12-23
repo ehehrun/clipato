@@ -23,6 +23,6 @@ Clipato 是一款适用于 **macOS 14 及以上版本**的轻量菜单栏工具�
 
 ## 从源码构建
 
-安装带 Swift 6 的 Xcode 后，在项目根目录运行 `./scripts/build-app.sh --stage-only --channel adhoc`。打包完成后，终端的 `Staged` 行会显示 Universal 应用路径。
+安装带 Swift 6 的 Xcode 并配置 Apple Development 证书后，在项目根目录运行 `./scripts/build-app.sh --stage-only`。终端的 `Staged` 行会显示 Universal 应用路径。[本地构建](.github/RELEASING.md)会沿用同一张签名证书。
 
 [MIT 许可证](LICENSE) © 2026 ehehrun · [libwebp 许可证](Vendor/libwebp/COPYING) · [专利授权](Vendor/libwebp/PATENTS)

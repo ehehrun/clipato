@@ -65,7 +65,7 @@ Changing a setting generates an animated preview. Switch between the original an
 
 After selecting an area, use the arrow keys to move it by 1 pt, or hold `Shift` to move by 10 pt. Expand the capture-key reference in Keyboard Shortcuts to see the fixed keys available while selecting or annotating. These keys remain available when global shortcuts are disabled.
 
-Click **Recognize QR Code** in the screenshot toolbar to copy the text from QR codes inside the selection. Multiple results are copied on separate lines. The selection closes after copying succeeds; if no QR code is found, adjust it and try again. Recognition happens on your Mac and does not open links or save a screenshot.
+Click **Recognize QR Code** in the screenshot toolbar to scan the selection with your annotations applied. Clipato copies each result on a separate line and closes the selection. If it finds no code, adjust the selection and try again. Recognition happens on your Mac and does not open links or save a screenshot.
 
 Color values come from the original screenshot pixels in sRGB. HEX is the default; choose HEX, RGB, or HSL under **System Settings → Screenshots & Color Picking → Default Color Format**. Switching with `Tab` applies only to the current screenshot and does not change that default.
 
@@ -77,12 +77,15 @@ Each capture is limited to one display. To capture another display, move the poi
 
 ### Add annotations
 
-- **Rectangles, arrows, and freehand drawing**: highlight areas, indicate directions, or draw freely.
-- **Text**: click the image to enter text and adjust its color and size. `Enter` adds a line break; `⌘Enter` finishes text entry. You can then drag the text or double-click it to edit again.
-- **Mosaic**: cover a rectangular area or paint over it, with adjustable pixel and brush sizes.
-- **Edit annotations**: select text or a shape and press `Delete` to remove it. Use `⌘Z` to undo and `⇧⌘Z` to redo. Adjust mosaic strokes with undo and redo.
+- Use **Rectangle** to highlight an area or **Arrow** to point to it.
+- Select **Pen** and drag the slider below the icon to adjust the line width. The stroke preview and value update as you drag. Screenshots use screen points (pt) and the image editor uses source pixels (px). Changes apply to new strokes only.
+- Select **Text** and click the image to type. Press `Enter` for a new line or `⌘Enter` to finish. Click existing text to edit at that point, or drag to move it. Press `Esc` to cancel the edit. Once you leave editing mode, press `Delete` to remove the selected text annotation.
+- Choose **Frosted Glass Redaction** and drag a **Rectangle** over sensitive content. For freehand redaction, switch to **Brush** and adjust its size with the slider below the icon. Cover the entire area, including the edges of QR codes.
+- Select text or a shape and press `Delete` to remove it. Use `⌘Z` to undo and `⇧⌘Z` to redo any annotation, including a redaction.
 
-You can also annotate Vault images from their context menu. Zooming the view does not change the image's actual resolution.
+In both previews and exports, Clipato samples colors only from outside the redacted areas to create an opaque frosted glass effect. When you copy, pin, or save the image, Clipato flattens it into a single layer with the original pixels in those areas replaced.
+
+Right-click a Vault image to annotate it. Zooming does not change the image resolution. **Saving creates a copy and keeps the original in the Vault.** When sharing, select the redacted copy.
 
 ### Pin images
 

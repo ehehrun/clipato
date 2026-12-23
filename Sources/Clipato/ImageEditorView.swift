@@ -13,9 +13,9 @@ struct ImageEditorView: View {
     @State private var changes: [AnnotationChange] = []
     @State private var undone: [AnnotationChange] = []
     @State private var fontSize: CGFloat = 48
+    @State private var penWidth: CGFloat = 4
     @State private var mosaicShape = MosaicShape.rectangle
     @State private var mosaicBrushSize: CGFloat = 48
-    @State private var mosaicSize: CGFloat = 16
     @State private var canvas: EditorImageCanvas?
     @State private var isEditingText = false
     @State private var zoom: CGFloat = 1
@@ -80,24 +80,33 @@ struct ImageEditorView: View {
                     .padding(.horizontal, 16).frame(height: 46)
                     Divider()
                     EditorImageViewport(image: image, annotations: annotations, tool: tool, color: NSColor(color),
-                                        fontSize: fontSize, mosaicShape: mosaicShape,
-                                        mosaicBrushSize: mosaicBrushSize, mosaicSize: mosaicSize, onAnnotationChange: apply,
+                                        fontSize: fontSize, penWidth: penWidth, mosaicShape: mosaicShape,
+                                        mosaicBrushSize: mosaicBrushSize, onAnnotationChange: apply,
                                         onCanvasReady: { canvas = $0 }, onTextEditing: { isEditingText = $0 },
-                                        onRenderError: { errorMessage = $0.localizedDescription },
                                         zoom: $zoom, minimumZoom: minimumZoom, maximumZoom: maximumZoom) {
                         apply(.add($0))
                     }
                 }
             }.background(Palette.background)
             Divider()
-            VStack(spacing: 8) {
-                if tool == .mosaic { mosaicOptions }
-                annotationToolbar
-                Text(tool == .mosaic ? L("拖动涂抹 · ⌘Z 撤销 · ⇧⌘Z 重做") :
-                     tool == .text ? L("Delete 删除标注 · 双击文字编辑 · ⌘Enter 完成") : L("Delete 删除标注 · 双击文字编辑"))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            annotationToolbar
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 42)
+                .overlayPreferenceValue(EditorToolAnchor.self) { anchor in
+                    Group {
+                        if let anchor {
+                            GeometryReader { proxy in
+                                strokeOptions.position(x: proxy[anchor].x, y: proxy.size.height / 2)
+                            }
+                        } else {
+                            Text(tool == .text || isEditingText ? L("Delete 删除标注 · 单击文字编辑 · ⌘Enter 完成") : L("Delete 删除标注 · 单击文字编辑"))
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(height: 36)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(minWidth: 760, minHeight: 520)
         .background(Palette.card)
@@ -121,8 +130,12 @@ struct ImageEditorView: View {
                     } else { Image(systemName: annotationTool.symbol) }
                 }
                     .buttonStyle(EditorToolbarButtonStyle(selected: tool == annotationTool))
-                    .help(annotationTool.title).accessibilityLabel(annotationTool.title)
+                    .help(annotationTool == .mosaic ? annotationTool.title + "\n" + L("用周围颜色生成不透明的毛玻璃效果，打码区域内的原图不参与取色") : annotationTool.title)
+                    .accessibilityLabel(annotationTool.title)
                     .accessibilityValue(tool == annotationTool ? L("已选中") : "")
+                    .anchorPreference(key: EditorToolAnchor.self, value: .center) {
+                        tool == annotationTool && (tool == .pen || tool == .mosaic) && !isEditingText ? $0 : nil
+                    }
             }
             toolbarDivider
             if tool != .mosaic {
@@ -231,34 +244,23 @@ struct ImageEditorView: View {
         }.padding(8).focusEffectDisabled()
     }
 
-    private var mosaicOptions: some View {
+    private var strokeOptions: some View {
         HStack(spacing: 8) {
-            Picker(L("涂抹方式"), selection: $mosaicShape) {
-                ForEach(MosaicShape.allCases) { shape in Text(shape.title).tag(shape) }
-            }.consoleSegmentedPicker().frame(minWidth: 120)
-                .fixedSize(horizontal: true, vertical: false)
-            if mosaicShape == .brush {
-                Text(L("笔刷"))
-                Menu {
-                    Picker(L("笔刷"), selection: $mosaicBrushSize) {
-                        ForEach([16, 32, 48, 80, 128], id: \.self) { size in Text("\(size) px").tag(CGFloat(size)) }
-                    }
-                } label: { optionLabel("\(Int(mosaicBrushSize)) px") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(L("笔刷"))
-            }
-            Text(L("颗粒"))
-            Menu {
-                Picker(L("颗粒"), selection: $mosaicSize) {
-                    ForEach([8, 16, 24, 32, 48], id: \.self) { size in Text("\(size) px").tag(CGFloat(size)) }
+            if tool == .pen {
+                EditorStrokeWidth(label: L("线宽"), range: AnnotationTool.penWidthRange, color: NSColor(color), value: $penWidth)
+            } else {
+                Picker(L("遮盖方式"), selection: $mosaicShape) {
+                    ForEach(MosaicShape.allCases) { shape in Text(shape.title).tag(shape) }
+                }.consoleSegmentedPicker().frame(minWidth: 120)
+                if mosaicShape == .brush {
+                    EditorStrokeWidth(label: L("笔刷"), range: 16...128, color: .systemGray, value: $mosaicBrushSize)
                 }
-            } label: { optionLabel("\(Int(mosaicSize)) px") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel(L("颗粒"))
+            }
         }
         .controlSize(.small)
         .font(.system(size: 12))
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .fixedSize()
+        .padding(.horizontal, 10).frame(height: 36)
         .background(Palette.background, in: RoundedRectangle(cornerRadius: 8))
         .overlay { SurfaceBorder(cornerRadius: 8) }
     }
@@ -303,6 +305,7 @@ struct ImageEditorView: View {
     }
 
     private func perform(_ action: (CGImage) throws -> Void) {
+        if canvas?.isDrawing == true { return }
         canvas?.finishTextEditing()
         do { try action(renderedImage()) }
         catch { errorMessage = error.localizedDescription }
@@ -310,6 +313,14 @@ struct ImageEditorView: View {
 
     private func renderedImage() throws -> CGImage {
         try renderAnnotatedImage(image, annotations: annotations)
+    }
+}
+
+private struct EditorToolAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        if let next = nextValue() { value = next }
     }
 }
 

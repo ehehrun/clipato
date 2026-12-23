@@ -30,6 +30,10 @@ def git(*arguments):
     return subprocess.check_output(["git", *arguments], cwd=ROOT, text=True).strip()
 
 
+def signing_label(upload):
+    return "签名：ad hoc · 未公证" if upload else "签名：Apple Development · 仅本地使用"
+
+
 def choose(screen, version, build, selected, channel="stable"):
     options = [
         "Universal · Apple Silicon + Intel",
@@ -51,7 +55,7 @@ def choose(screen, version, build, selected, channel="stable"):
         else:
             screen.addstr(1, 2, f"Clipato · 本地发布 · {channel.title()}", curses.A_BOLD)
             screen.addstr(3, 2, f"版本 {version} · 构建 {build}")
-            screen.addstr(4, 2, "签名：ad hoc · 未公证")
+            screen.addstr(4, 2, signing_label(selected[5]))
             screen.addstr(5, 2, "上传前需提交所有改动")
             screen.addstr(6, 2, "↑↓ 移动   空格 勾选   Enter 继续")
             screen.addstr(7, 2, "V 修改版本/构建号   C 切换渠道   Esc / q 取消")
@@ -351,6 +355,7 @@ def main():
         else:
             version, build = edit_version(version, build, arguments.dry_run)
     universal, arm64, intel, tests, backup, upload = selected
+    signing_channel = "adhoc" if upload else "development"
     architectures = [architecture for architecture, enabled in [("universal", universal), ("arm64", arm64), ("x86_64", intel)] if enabled]
     paths = asset_paths(version, build, architectures)
     commit = git("rev-parse", "HEAD")
@@ -358,7 +363,7 @@ def main():
     notes = release_notes(version, build, commit, architectures, channel) if upload else ""
     print(f"\n{release_title(version, build, channel)}")
     print(f"Tag：{release_tag(version, build, channel)}")
-    print("签名：ad hoc · 未公证")
+    print(signing_label(upload))
     print(f"架构：{', '.join(architectures)}")
     print(f"Release 测试：{'运行' if tests else '跳过'}")
     print(f"同名产物：{'备份后重建' if backup else '存在时停止'}")
@@ -390,7 +395,7 @@ def main():
         backup_assets(paths)
     for architecture in architectures:
         subprocess.run([
-            str(ROOT / "scripts/build-dmg.sh"), "--arch", architecture, "--channel", "adhoc",
+            str(ROOT / "scripts/build-dmg.sh"), "--arch", architecture, "--channel", signing_channel,
         ], cwd=ROOT, check=True)
     hashes = verify_assets(paths)
     print("\n本地安装包及 SHA-256 校验完成：")

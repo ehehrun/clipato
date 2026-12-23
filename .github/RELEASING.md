@@ -68,7 +68,15 @@ Nightly tag 末尾使用 `CFBundleVersion` 构建号，每次发布同一版本�
 
 原字段仍为 `CFBundleShortVersionString` 和 `CFBundleVersion`。后续打包、文件名和 tag 均使用这份配置。上传前需提交全部改动，工作区必须干净。更改构建号不会改变 Stable 的 `v<版本号>` tag；新建 Stable Release 需使用尚未发布的版本号。
 
-两种发布渠道都沿用 `adhoc` 签名，安装包尚未经过 Developer ID 签名和 Apple 公证。发布渠道与签名方式相互独立。默认生成一个同时包含 `arm64` 与 `x86_64` 的 Universal App 和 DMG，Apple Silicon 与 Intel Mac 使用同一份安装包。仍可明确选择单架构产物；每种已选架构在 `dist/` 下生成一个 `.dmg` 和对应 `.dmg.sha256`，例如：
+### 签名
+
+仅本地构建时，脚本使用 `development`，DMG 内的应用沿用同一张 Apple Development 证书。项目根目录下的 `.framevault-signing-identity` 只保存证书指纹，Git 会忽略该文件。首次构建如有多个可用的开发证书，请将 `FRAMEVAULT_SIGNING_IDENTITY` 设为选中证书的 40 位 SHA-1 指纹。成功后本地构建会记住它。已有证书失效时构建会停止，需显式指定新证书。切换签名后可能需要重新授权屏幕录制。
+
+勾选“创建 GitHub Release 并公开发布”时，脚本重新打包并使用 `adhoc`，与 GitHub 工作流一致。Stable 和 Nightly 均不上传本地开发签名的应用。这些发布包尚未经过 Developer ID 签名和 Apple 公证。
+
+### 安装包
+
+默认生成一个同时包含 `arm64` 与 `x86_64` 的 Universal App 和 DMG，Apple Silicon 与 Intel Mac 使用同一份安装包。也可选择单架构产物。每种已选架构在 `dist/` 下生成一个 `.dmg` 和对应的 `.dmg.sha256` 文件。
 
 ```text
 Clipato-0.1.0-3-universal.dmg

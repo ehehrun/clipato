@@ -2,6 +2,7 @@ import AppKit
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
     case rectangle, arrow, pen, text, mosaic
+    static let penWidthRange: ClosedRange<CGFloat> = 1...32
     var id: Self { self }
     var title: String {
         switch self {
@@ -9,7 +10,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .arrow: return L("箭头")
         case .pen: return L("画笔")
         case .text: return L("文字")
-        case .mosaic: return L("马赛克")
+        case .mosaic: return L("毛玻璃打码")
         }
     }
     var symbol: String {
@@ -77,7 +78,6 @@ struct ImageAnnotation: Equatable {
     var fontSize: CGFloat = 24
     var textWidth: CGFloat = 0
     var mosaicShape: MosaicShape = .brush
-    var mosaicSize: CGFloat = 16
 
     var isDrawable: Bool {
         guard let first = points.first, let last = points.last else { return false }
@@ -118,7 +118,8 @@ struct ImageAnnotation: Equatable {
         let path = CGMutablePath()
         guard let first = points.first, let last = points.last else { return path }
         if mosaicShape == .rectangle {
-            path.addRect(CGRect(x: min(first.x, last.x), y: min(first.y, last.y), width: abs(last.x - first.x), height: abs(last.y - first.y)))
+            let rect = CGRect(x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y)
+            path.addRect(rect.standardized.integral)
             return path
         }
         if !points.contains(where: { $0 != first }) {
@@ -175,7 +176,7 @@ struct ImageAnnotation: Equatable {
         return moved
     }
 
-    func stroke(in context: CGContext) {
+    fileprivate func drawMarkup(in context: CGContext) {
         if tool == .text {
             guard let origin = points.first, !text.isEmpty else { return }
             let (storage, layout, container) = textLayout()
@@ -194,6 +195,37 @@ struct ImageAnnotation: Equatable {
         context.setLineJoin(.round)
         context.addPath(path)
         context.strokePath()
+    }
+}
+
+func drawAnnotations(_ annotations: [ImageAnnotation], in context: CGContext, image: CGImage,
+                     crop: CGRect? = nil, current: ImageAnnotation? = nil,
+                     editingTextIndex: Int? = nil, textDrag: AnnotationTextDrag? = nil) {
+    var layers = annotations
+    if let textDrag, let preview = textDrag.preview { layers[textDrag.index] = preview }
+    if let current { layers.append(current) }
+    let frost = FrostedRedaction.prepare(layers, image: image, crop: crop)
+    for (index, annotation) in layers.enumerated() where index != editingTextIndex {
+        if annotation.tool == .mosaic {
+            if annotation.isDrawable { frost[index]!.draw(in: context) }
+        } else {
+            annotation.drawMarkup(in: context)
+        }
+    }
+}
+
+struct AnnotationTextDrag {
+    let index: Int
+    let before: ImageAnnotation
+    let start: CGPoint
+    let bounds: CGRect
+    private(set) var preview: ImageAnnotation?
+
+    mutating func update(to point: CGPoint, scale: CGFloat, within imageBounds: CGRect) {
+        let delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+        // Keep the click threshold in screen points even on Retina displays and zoomed canvases.
+        guard preview != nil || hypot(delta.x, delta.y) * scale >= 3 else { return }
+        preview = point == start ? before : before.movedText(by: delta, within: imageBounds, textBounds: bounds)
     }
 }
 
@@ -233,8 +265,7 @@ func renderAnnotatedImage(_ image: CGImage, crop: CGRect? = nil, annotations: [I
     context.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
     context.translateBy(x: 0, y: CGFloat(cropped.height))
     context.scaleBy(x: 1, y: -1)
-    let renderer = try MosaicRenderer(image: cropped)
-    for annotation in annotations { try renderer.draw(annotation, in: context) }
+    drawAnnotations(annotations, in: context, image: cropped)
     guard let result = context.makeImage() else { throw AnnotationRenderError.bitmapUnavailable }
     return result
 }

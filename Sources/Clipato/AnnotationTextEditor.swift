@@ -84,6 +84,11 @@ final class AnnotationTextEditor: NSTextView, NSTextViewDelegate {
         updateSize()
     }
 
+    func placeCaret(atWindowPoint point: CGPoint) {
+        let index = characterIndexForInsertion(at: convert(point, from: nil))
+        setSelectedRange(NSRange(location: index, length: 0))
+    }
+
     func updateStyle(color: NSColor, fontSize: CGFloat) {
         annotation = ImageAnnotation(tool: .text, points: annotation.points, color: color, width: annotation.width,
                                      text: string, fontSize: fontSize, textWidth: annotation.textWidth)

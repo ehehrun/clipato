@@ -123,8 +123,9 @@ class LocalReleaseTests(unittest.TestCase):
                 self.assertLess(notes.index("## 本次更新"), notes.index("## 下载"))
                 self.assertIn(channel.title(), notes)
 
-    def run_plan(self, upload):
+    def run_plan(self, upload, *, dry_run=True):
         def choose(function, version, build, selected, channel):
+            selected[3] = False
             selected[5] = upload
             return "continue"
         output = io.StringIO()
@@ -132,7 +133,7 @@ class LocalReleaseTests(unittest.TestCase):
         try:
             with contextlib.redirect_stdout(output), patch.object(sys.stdin, "isatty", return_value=True), \
                  patch.object(sys.stdout, "isatty", return_value=True), \
-                 patch.object(sys, "argv", [str(SCRIPT), "--dry-run"]), \
+                 patch.object(sys, "argv", [str(SCRIPT), "--dry-run"] if dry_run else [str(SCRIPT)]), \
                  patch.object(release.curses, "wrapper", side_effect=choose), \
                  patch.object(release, "github_destination", return_value=(str(self.origin), "example/clipato")):
                 release.main()
@@ -142,6 +143,7 @@ class LocalReleaseTests(unittest.TestCase):
 
     def test_publication_dry_run_previews_changes_without_publishing(self):
         output = self.run_plan(upload=True)
+        self.assertIn("签名：ad hoc", output)
         self.assertIn("## 本次更新", output)
         self.assertIn("工具栏功能提示。", output)
         self.assertIn("架构：universal", output)
@@ -150,6 +152,22 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertNotIn("-arm64.dmg", output)
         self.assertNotIn("-x86_64.dmg", output)
         self.assert_no_release_mutation()
+
+    def test_only_local_builds_invoke_development_signing(self):
+        build = self.root / "scripts/build-dmg.sh"
+        build.parent.mkdir()
+        build.write_text("#!/bin/sh\nexit 23\n")
+        build.chmod(0o755)
+        self.git("add", "scripts/build-dmg.sh")
+        self.git("commit", "--quiet", "-m", "Stop at the DMG command")
+        self.assertIn("签名：Apple Development", self.run_plan(upload=False))
+        for upload, expected in [(False, "development"), (True, "adhoc")]:
+            with self.subTest(upload=upload), patch("builtins.input", return_value=""):
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    self.run_plan(upload, dry_run=False)
+                self.assertEqual(failure.exception.returncode, 23)
+                self.assertEqual(failure.exception.cmd, [str(build), "--arch", "universal", "--channel", expected])
+                self.assertEqual(self.remote_git("tag", "--list"), "")
 
     def test_missing_changes_block_publication_preview_but_allow_a_local_build_plan(self):
         (self.root / "CHANGELOG.md").unlink()
@@ -381,6 +399,54 @@ class LocalReleaseTests(unittest.TestCase):
         self.upload(paths, confirm)
         self.assertEqual(self.remote_git("tag", "--list"), "v1.2.3")
         self.assertEqual(self.run_git("tag", "--list", cwd=unexpected), "")
+
+
+class BuildSigningTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="clipato-signing-test-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        self.build = scripts / "build-app.sh"
+        self.build.write_bytes((SCRIPT.parent / "build-app.sh").read_bytes())
+        self.pin = self.root / ".framevault-signing-identity"
+        # Stop at the compiler boundary. No keychain access or app build is required.
+        security = scripts / "security"
+        security.write_text(
+            "#!/bin/sh\ncat <<'END'\n"
+            f'  1) {"A" * 40} "Apple Development: First"\n'
+            f'  2) {"B" * 40} "Apple Development: Second"\n'
+            f'  3) {"C" * 40} "Developer ID Application: Direct"\nEND\n'
+        )
+        security.chmod(0o755)
+        swift = scripts / "swift"
+        swift.write_text("#!/bin/sh\nexit 23\n")
+        swift.chmod(0o755)
+        self.env = {"PATH": f"{scripts}:/usr/bin:/bin"}
+
+    def check_signing(self, *arguments, status):
+        result = subprocess.run(
+            ["/bin/bash", str(self.build), "--stage-only", *arguments],
+            env=self.env, cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        self.assertNotRegex(result.stdout + result.stderr, "[A-Fa-f0-9]{40}")
+        return result.stderr
+
+    def test_multiple_development_identities_require_a_choice(self):
+        self.assertIn("FRAMEVAULT_SIGNING_IDENTITY", self.check_signing(status=1))
+        self.pin.write_text("B" * 40 + "\n")
+        self.check_signing(status=23)
+        self.check_signing("--channel", "direct", status=23)
+        self.assertEqual(self.pin.read_text(), "B" * 40 + "\n")
+
+    def test_missing_identity_never_selects_another_and_failed_build_keeps_pin(self):
+        self.pin.write_text("F" * 40 + "\n")
+        self.assertIn("不可用", self.check_signing(status=1))
+        self.env["FRAMEVAULT_SIGNING_IDENTITY"] = "B" * 40
+        self.check_signing(status=23)
+        self.assertEqual(self.pin.read_text(), "F" * 40 + "\n")
 
 
 class VersionEditingTests(unittest.TestCase):

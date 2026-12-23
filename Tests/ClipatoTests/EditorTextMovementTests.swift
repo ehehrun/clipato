@@ -41,6 +41,7 @@ final class EditorTextMovementTests: XCTestCase {
         canvas.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: start.x + 30, y: start.y + 20), in: canvas))
         XCTAssertEqual(canvas.annotations, [lower, upper], "Drag preview must remain transient until release")
         canvas.mouseUp(with: event(.leftMouseUp, at: end, in: canvas))
+        XCTAssertFalse(canvas.subviews.contains { $0 is AnnotationTextEditor })
         XCTAssertEqual(changes.count, 1)
         XCTAssertEqual(canvas.annotations[0], lower)
         XCTAssertEqual(canvas.annotations[1].points, [CGPoint(x: 160, y: 140)])
@@ -85,6 +86,34 @@ final class EditorTextMovementTests: XCTestCase {
         canvas.mouseUp(with: event(.leftMouseUp, at: end, in: canvas))
         XCTAssertEqual(changes, 0)
         XCTAssertEqual(canvas.annotations, [annotation])
+    }
+
+    func testSingleClickReeditsCanvasTextOnReleaseDespitePointerJitter() throws {
+        for offset in [CGFloat.zero, 1] {
+            let canvas = try canvas()
+            let original = text("原有文字")
+            canvas.annotations = [original]
+            var changes: [AnnotationChange] = []
+            canvas.onAnnotationChange = { changes.append($0) }
+            let start = CGPoint(x: original.textBounds.midX, y: original.textBounds.midY)
+            let end = CGPoint(x: start.x + offset / canvas.imageScale, y: start.y)
+            canvas.mouseDown(with: event(.leftMouseDown, at: start, in: canvas))
+            if offset > 0 { canvas.mouseDragged(with: event(.leftMouseDragged, at: end, in: canvas)) }
+            XCTAssertFalse(canvas.subviews.contains { $0 is AnnotationTextEditor })
+            canvas.mouseUp(with: event(.leftMouseUp, at: end, in: canvas))
+
+            let editor = try XCTUnwrap(canvas.subviews.compactMap { $0 as? AnnotationTextEditor }.first)
+            XCTAssertEqual(editor.annotation, original)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+            var expected = original
+            expected.text = "原有测试文字"
+            editor.insertText("测试", replacementRange: NSRange(location: NSNotFound, length: 0))
+            canvas.finishTextEditing()
+            XCTAssertEqual(canvas.annotations, [expected])
+            XCTAssertEqual(changes.count, 1)
+            try XCTUnwrap(changes.first).undo(in: &canvas.annotations)
+            XCTAssertEqual(canvas.annotations, [original])
+        }
     }
 
     func testReeditingPreservesOriginalStyleAndReplacesInsteadOfAppending() throws {

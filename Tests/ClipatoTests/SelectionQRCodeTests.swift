@@ -83,6 +83,36 @@ final class SelectionQRCodeTests: XCTestCase {
         XCTAssertNil(view.window)
     }
 
+    func testRecognitionSkipsRedactedCodeAndCopiesOnlyVisibleCodeInRetinaCrop() async throws {
+        let visible = "clipato://visible"
+        let (view, pasteboard) = makeView(image: try fixture(["clipato://hidden", visible]), initialFullScreen: false)
+        drag(from: CGPoint(x: 140, y: 165), to: CGPoint(x: 660, y: 435), in: view)
+        press(try control("mosaic", in: view))
+        drag(from: CGPoint(x: 180, y: 210), to: CGPoint(x: 370, y: 390), in: view)
+        XCTAssertEqual(view.annotations.first?.tool, .mosaic)
+
+        try await recognize(in: view)
+
+        XCTAssertEqual(pasteboard.string(forType: .string), visible)
+    }
+
+    func testRedactingCancelsPendingScanAndDoesNotCopyCoveredCodeOnRescan() async throws {
+        let (view, pasteboard) = makeView(image: try fixture(["clipato://sensitive"]))
+        press(try control("qr-code", in: view))
+        let pending = try XCTUnwrap(view.qrCodeTask)
+        press(try control("mosaic", in: view))
+        XCTAssertTrue(pending.isCancelled)
+        drag(from: CGPoint(x: 300, y: 200), to: CGPoint(x: 500, y: 400), in: view)
+        await pending.value
+        XCTAssertEqual(pasteboard.string(forType: .string), "untouched")
+
+        try await recognize(in: view)
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "untouched")
+        let message: NSTextField = try control("qr-code-status-message", in: view)
+        XCTAssertEqual(message.stringValue, L("未识别到二维码，请调整选区后重试。"))
+    }
+
     func testMultipleQRCodesCopyEachPayloadOnItsOwnLine() async throws {
         let payloads = ["https://clipato.kodify.vip/first", "clipato://second"]
         let (view, pasteboard) = makeView(image: try fixture(payloads))

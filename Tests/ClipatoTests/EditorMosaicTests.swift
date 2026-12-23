@@ -37,7 +37,6 @@ final class EditorMosaicTests: XCTestCase {
             let canvas = try canvas(scale: scale)
             canvas.mosaicShape = .brush
             canvas.mosaicBrushSize = 80
-            canvas.mosaicSize = 24
             var added: [ImageAnnotation] = []
             canvas.onAnnotation = { added.append($0) }
             paint(points, in: canvas)
@@ -45,7 +44,6 @@ final class EditorMosaicTests: XCTestCase {
             XCTAssertEqual(added.count, 1)
             XCTAssertEqual(stroke.points, points)
             XCTAssertEqual(stroke.width, 80)
-            XCTAssertEqual(stroke.mosaicSize, 24)
             XCTAssertEqual(stroke.mosaicShape, .brush)
         }
     }
@@ -61,6 +59,21 @@ final class EditorMosaicTests: XCTestCase {
         canvas.mosaicShape = .rectangle
         paint([CGPoint(x: 400, y: 400)], in: canvas)
         XCTAssertEqual(canvas.annotations, [dot])
+    }
+
+    func testEditorTracksPendingRedactionUntilCommitOrCancellation() throws {
+        let canvas = try canvas()
+        for commit in [false, true] {
+            canvas.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 100, y: 100), in: canvas))
+            let end = CGPoint(x: 220, y: 160)
+            canvas.mouseDragged(with: event(.leftMouseDragged, at: end, in: canvas))
+            XCTAssertTrue(canvas.isDrawing)
+            XCTAssertTrue(canvas.annotations.isEmpty)
+            if commit { canvas.mouseUp(with: event(.leftMouseUp, at: end, in: canvas)) }
+            else { canvas.cancelOperation(nil) }
+            XCTAssertFalse(canvas.isDrawing)
+            XCTAssertEqual(canvas.annotations.count, commit ? 1 : 0)
+        }
     }
 
     func testRectangleKeepsOnlyEndpointsAndClampsToImage() throws {
@@ -84,7 +97,7 @@ final class EditorMosaicTests: XCTestCase {
         paint([point, CGPoint(x: 200, y: 100)], in: canvas)
         let firstPass = canvas.annotations
         paint([point, CGPoint(x: 200, y: 100)], in: canvas)
-        XCTAssertEqual(canvas.annotations.count, 3, "Mosaic paints through an existing annotation instead of selecting it")
+        XCTAssertEqual(canvas.annotations.count, 3, "Redacting existing markup must add a stroke without selecting the markup")
         XCTAssertTrue(canvas.subviews.isEmpty, "Painting over text must not start the text editor")
         XCTAssertEqual(changes.count, 2)
         changes[1].undo(in: &canvas.annotations)

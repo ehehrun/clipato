@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Clipato
 
@@ -65,6 +66,9 @@ final class EditorMarkupDeletionTests: XCTestCase {
             let canvas = try canvas()
             canvas.annotations = annotations
             click(point, in: canvas)
+            if annotations.last?.tool == .text {
+                try XCTUnwrap(canvas.subviews.compactMap { $0 as? AnnotationTextEditor }.first).cancelOperation(nil)
+            }
             canvas.keyDown(with: deleteKey(117, flags: .function))
             XCTAssertEqual(canvas.annotations, [annotations[0]])
         }
@@ -84,6 +88,56 @@ final class EditorMarkupDeletionTests: XCTestCase {
         canvas.keyDown(with: deleteKey())
         XCTAssertEqual(canvas.annotations, [rectangle])
         XCTAssertEqual(added, 0, "A click or a zero-distance drag must not create an invisible shape")
+    }
+
+    func testEditorSliderPassesFractionalWidthToNextStroke() throws {
+        let canvas = try canvas()
+        canvas.tool = .pen
+        let host = NSHostingView(rootView: EditorStrokeWidth(
+            label: L("线宽"), range: AnnotationTool.penWidthRange, color: .systemBlue,
+            value: Binding(get: { canvas.penWidth }, set: { canvas.penWidth = $0 })
+        ).fixedSize())
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        func slider(in view: NSView) -> NSSlider? {
+            if let control = view as? NSSlider { return control }
+            for child in view.subviews {
+                if let control = slider(in: child) { return control }
+            }
+            return nil
+        }
+        let control = try XCTUnwrap(slider(in: host))
+        XCTAssertTrue(host.bounds.contains(control.convert(control.bounds, to: host)))
+        XCTAssertEqual(control.doubleValue, 4)
+        control.doubleValue = 7.75
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        XCTAssertEqual(canvas.penWidth, 7.75)
+        canvas.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 100, y: 100), in: canvas))
+        canvas.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 300, y: 100), in: canvas))
+        canvas.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: 300, y: 100), in: canvas))
+        XCTAssertEqual(canvas.annotations.first?.width, 7.75)
+    }
+
+    func testPenWidthControlsRenderedStrokeAndHitAreaAcrossZoomLevels() throws {
+        for scale in [CGFloat(0.5), 2] {
+            let canvas = try canvas(scale: scale)
+            canvas.tool = .pen
+            XCTAssertEqual(canvas.penWidth, 4)
+            canvas.penWidth = 24
+            let end = CGPoint(x: 300, y: 100)
+            canvas.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 100, y: 100), in: canvas))
+            canvas.mouseDragged(with: event(.leftMouseDragged, at: end, in: canvas))
+            canvas.mouseUp(with: event(.leftMouseUp, at: end, in: canvas))
+            canvas.penWidth = 1
+
+            let image = try renderAnnotatedImage(canvas.image, annotations: canvas.annotations)
+            let pixels = NSBitmapImageRep(cgImage: image)
+            XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 200, y: 111)).alphaComponent, 1)
+            XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 200, y: 112)).alphaComponent, 0)
+            click(CGPoint(x: 200, y: 110), in: canvas)
+            canvas.keyDown(with: deleteKey())
+            XCTAssertTrue(canvas.annotations.isEmpty)
+        }
     }
 
     func testSelectionHitToleranceStaysInDisplayPointsAcrossZoomLevels() throws {

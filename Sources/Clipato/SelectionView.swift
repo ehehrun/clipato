@@ -15,13 +15,12 @@ final class SelectionView: NSView {
         case move(CGPoint, CGRect)
         case resize(Int, CGRect)
         case annotate
-        case moveText(index: Int, anchor: CGPoint, original: ImageAnnotation, bounds: CGRect)
+        case moveText(AnnotationTextDrag)
     }
 
     let image: CGImage
     let mode: Mode
     var onFinish: ((CGRect?, ScreenshotAction) -> Void)?
-    var onRenderError: ((Error) -> Void)?
     var onRecordingModeChange: ((RecordingMode) -> Void)?
     private(set) var recordingMode: RecordingMode
     private(set) var capturesSystemAudio: Bool
@@ -38,10 +37,7 @@ final class SelectionView: NSView {
     private(set) var annotations: [ImageAnnotation] = [] {
         didSet {
             textBounds = annotations.map(\.textBounds)
-            if !annotations.contains(where: { $0.tool == .mosaic }) {
-                mosaicRenderer = nil
-                mosaicCrop = nil
-            }
+            if qrCodeSelection != nil { clearQRCodeStatus() }
         }
     }
     private var textBounds: [CGRect] = []
@@ -67,8 +63,9 @@ final class SelectionView: NSView {
     private let colorPalette = ToolbarTooltipsView()
     private let mosaicOptions = NSVisualEffectView()
     private let mosaicShapePicker = SelectionSegmentedControl()
-    private let mosaicBrushPicker = SelectionPopUpButton(frame: .zero, pullsDown: false)
-    private let mosaicSizePicker = SelectionPopUpButton(frame: .zero, pullsDown: false)
+    private lazy var mosaicBrush = StrokeWidthControl(range: 8...96, value: 24, unit: "pt")
+    private let penOptions = NSVisualEffectView()
+    private lazy var penWidth = StrokeWidthControl(range: AnnotationTool.penWidthRange, value: 2, unit: "pt")
     private let recordingModePicker = SelectionSegmentedControl()
     private let gifFrameRatePicker = SelectionPopUpButton(frame: .zero, pullsDown: false)
     private let gifQualityPicker = SelectionPopUpButton(frame: .zero, pullsDown: false)
@@ -76,11 +73,6 @@ final class SelectionView: NSView {
     private let tagPicker = NativeAssetTagPicker()
     private let allowsTagSelection: Bool
     private var mosaicShape = MosaicShape.rectangle
-    private var mosaicBrushSize: CGFloat = 24
-    private var mosaicSize: CGFloat = 16
-    private var mosaicRenderer: MosaicRenderer?
-    private var mosaicCrop: CGRect?
-    private var renderingFailed = false
     private var buttons: [String: NSButton] = [:]
     private var tool: AnnotationTool?
     private var color = NSColor.systemRed
@@ -348,8 +340,8 @@ final class SelectionView: NSView {
                 } else if event.clickCount > 1 {
                     beginTextEditing(annotations[index], index: index)
                 } else {
-                    currentAnnotation = annotations[index]
-                    drag = .moveText(index: index, anchor: annotationPoint(pointer), original: annotations[index], bounds: textBounds[index])
+                    drag = .moveText(AnnotationTextDrag(index: index, before: annotations[index],
+                                                        start: annotationPoint(pointer), bounds: textBounds[index]))
                     updateSelection()
                 }
                 return
@@ -361,9 +353,13 @@ final class SelectionView: NSView {
             if event.clickCount == 2, tool != .mosaic { finish(.copy); return }
             if let tool {
                 let scale = CGFloat(image.width) / bounds.width
+                let width: CGFloat = switch tool {
+                case .pen: penWidth.value
+                case .mosaic: mosaicBrush.value
+                default: 2
+                }
                 currentAnnotation = ImageAnnotation(tool: tool, points: [annotationPoint(pointer)], color: color,
-                                                    width: (tool == .mosaic ? mosaicBrushSize : 2) * scale,
-                                                    mosaicShape: mosaicShape, mosaicSize: mosaicSize)
+                                                    width: width * scale, mosaicShape: mosaicShape)
                 drag = .annotate
             } else {
                 drag = .move(pointer, selection)
@@ -409,11 +405,10 @@ final class SelectionView: NSView {
                 currentAnnotation!.points.append(point)
             }
             else { currentAnnotation!.points = [currentAnnotation!.points[0], point] }
-        case .moveText(_, let anchor, let original, let textBounds):
-            let point = annotationPoint(pointer)
-            currentAnnotation = point == anchor ? original : original.movedText(
-                by: CGPoint(x: point.x - anchor.x, y: point.y - anchor.y),
-                within: CGRect(origin: .zero, size: pixelSelection.size), textBounds: textBounds)
+        case .moveText(var movement):
+            movement.update(to: annotationPoint(pointer), scale: bounds.width / CGFloat(image.width),
+                            within: CGRect(origin: .zero, size: pixelSelection.size))
+            drag = .moveText(movement)
             drawingOverlay.needsDisplay = true
             return
         case nil: return
@@ -428,10 +423,14 @@ final class SelectionView: NSView {
             selection = pressedWindow.frame
             self.pressedWindow = nil
         }
-        if case .moveText(let index, _, let original, _) = drag, let currentAnnotation {
-            if currentAnnotation != original { record(.replace(index: index, before: original, after: currentAnnotation)) }
-            self.currentAnnotation = nil
+        if case .moveText(let movement) = drag {
             drag = nil
+            guard let preview = movement.preview else {
+                beginTextEditing(movement.before, index: movement.index)
+                textEditor?.placeCaret(atWindowPoint: event.locationInWindow)
+                return
+            }
+            if preview != movement.before { record(.replace(index: movement.index, before: movement.before, after: preview)) }
             updateSelection()
             return
         }
@@ -521,12 +520,14 @@ final class SelectionView: NSView {
             context.clip(to: selection)
             context.translateBy(x: selection.minX, y: selection.minY)
             context.scaleBy(x: bounds.width / CGFloat(image.width), y: bounds.height / CGFloat(image.height))
-            drawAnnotations(in: context)
+            let textDrag: AnnotationTextDrag? = if case .moveText(let movement) = drag { movement } else { nil }
+            drawAnnotations(annotations, in: context, image: image, crop: pixelSelection,
+                            current: currentAnnotation, editingTextIndex: editingTextIndex, textDrag: textDrag)
             if let index = selectedAnnotationIndex, editingTextIndex == nil {
                 var rect = annotations[index].selectionBounds(textBounds: textBounds[index])
-                if isDraggingText, let currentAnnotation {
-                    rect = rect.offsetBy(dx: currentAnnotation.points[0].x - annotations[index].points[0].x,
-                                         dy: currentAnnotation.points[0].y - annotations[index].points[0].y)
+                if case .moveText(let movement) = drag, let preview = movement.preview {
+                    rect = rect.offsetBy(dx: preview.points[0].x - movement.before.points[0].x,
+                                         dy: preview.points[0].y - movement.before.points[0].y)
                 }
                 let scale = bounds.width / CGFloat(image.width)
                 context.setStrokeColor(NSColor.systemBlue.cgColor)
@@ -574,39 +575,11 @@ final class SelectionView: NSView {
         catch { sampledColor = nil }
     }
 
-    private func drawAnnotations(in context: CGContext) {
-        if renderingFailed {
-            context.setFillColor(NSColor.gray.cgColor)
-            context.fill(CGRect(origin: .zero, size: pixelSelection.size))
-            return
-        }
-        do {
-            let hasMosaic = currentAnnotation?.tool == .mosaic || annotations.contains { $0.tool == .mosaic }
-            if hasMosaic, mosaicRenderer == nil || mosaicCrop != pixelSelection {
-                mosaicRenderer = try MosaicRenderer(image: image, crop: pixelSelection)
-                mosaicCrop = pixelSelection
-            }
-            func draw(_ annotation: ImageAnnotation) throws {
-                if let mosaicRenderer { try mosaicRenderer.draw(annotation, in: context) }
-                else { annotation.stroke(in: context) }
-            }
-            for (index, annotation) in annotations.enumerated() where index != editingTextIndex {
-                if isDraggingText, index == selectedAnnotationIndex, let currentAnnotation { try draw(currentAnnotation) }
-                else { try draw(annotation) }
-            }
-            if !isDraggingText, let currentAnnotation { try draw(currentAnnotation) }
-        } catch {
-            renderingFailed = true
-            context.setFillColor(NSColor.gray.cgColor)
-            context.fill(CGRect(origin: .zero, size: pixelSelection.size))
-            DispatchQueue.main.async { [weak self] in self?.onRenderError?(error) }
-        }
-    }
-
     private var isCreating: Bool { if case .create = drag { return true }; return false }
     private var isDraggingText: Bool { if case .moveText = drag { return true }; return false }
     private func isOverToolbar(_ point: CGPoint) -> Bool {
         (!toolbar.isHidden && toolbar.frame.contains(point)) || (!colorPalette.isHidden && colorPalette.frame.contains(point))
+            || (!penOptions.isHidden && penOptions.frame.contains(point))
             || (!mosaicOptions.isHidden && mosaicOptions.frame.contains(point))
             || (!qrCodeStatus.isHidden && qrCodeStatus.frame.contains(point))
     }
@@ -632,15 +605,13 @@ final class SelectionView: NSView {
         clearQRCodeStatus()
         tagPicker.updateLanguage()
         let showingColors = !colorPalette.isHidden
-        for container in [toolbar, colorPalette, mosaicOptions] {
+        for container in [toolbar, colorPalette, penOptions, mosaicOptions] {
             container.subviews.forEach { $0.removeFromSuperview() }
         }
-        for control in [fontSizePicker, mosaicBrushPicker, mosaicSizePicker, recordingModePicker, gifFrameRatePicker, gifQualityPicker, mosaicShapePicker, tagPicker] as [NSControl] {
+        for control in [fontSizePicker, recordingModePicker, gifFrameRatePicker, gifQualityPicker, mosaicShapePicker, tagPicker] as [NSControl] {
             NSLayoutConstraint.deactivate(control.constraints)
         }
         fontSizePicker.removeAllItems()
-        mosaicBrushPicker.removeAllItems()
-        mosaicSizePicker.removeAllItems()
         gifFrameRatePicker.removeAllItems()
         gifQualityPicker.removeAllItems()
         buttons.removeAll(keepingCapacity: true)
@@ -706,15 +677,19 @@ final class SelectionView: NSView {
         switch mode {
         case .screenshot(let allowsDestinationActions):
             for annotationTool in AnnotationTool.allCases {
-                button(annotationTool.rawValue, annotationTool == .text ? L("文字 · 拖动移动 · 双击编辑 · ⌘Enter 完成") : annotationTool.title, annotationTool.symbol, #selector(selectTool))
+                button(annotationTool.rawValue, annotationTool == .text ? L("文字 · 拖动移动 · 单击编辑 · ⌘Enter 完成") : annotationTool.title, annotationTool.symbol, #selector(selectTool))
             }
+            buttons["mosaic"]!.toolTip = AnnotationTool.mosaic.title + "\n" + L("用周围颜色生成不透明的毛玻璃效果，打码区域内的原图不参与取色")
             button("color", L("标注颜色"), "rectangle.fill", #selector(showColors))
             fontSizePicker.identifier = NSUserInterfaceItemIdentifier("annotation-font-size")
             fontSizePicker.focusRingType = .none
             fontSizePicker.controlSize = .small
             fontSizePicker.bezelStyle = .texturedRounded
-            fontSizePicker.addItems(withTitles: [12, 16, 20, 24, 32, 48, 64, 96].map { "\($0) pt" })
-            fontSizePicker.selectItem(withTitle: "\(Int(fontSize)) pt")
+            for size in [12, 16, 20, 24, 32, 48, 64, 96] {
+                fontSizePicker.addItem(withTitle: "\(size) pt")
+                fontSizePicker.lastItem!.tag = size
+            }
+            fontSizePicker.selectItem(withTag: Int(fontSize))
             fontSizePicker.target = self
             fontSizePicker.action = #selector(selectFontSize)
             fontSizePicker.toolTip = L("文字字号")
@@ -722,7 +697,7 @@ final class SelectionView: NSView {
             fontSizePicker.widthAnchor.constraint(equalToConstant: 64).isActive = true
             fontSizePicker.font = .systemFont(ofSize: 12)
             fontSizePicker.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            fontSizePicker.isHidden = tool != .text && textEditor == nil
+            fontSizePicker.isHidden = true
             stack.addArrangedSubview(fontSizePicker)
             button("undo", L("撤销 ⌘Z"), "arrow.uturn.backward", #selector(undo))
             button("redo", L("重做 ⇧⌘Z"), "arrow.uturn.forward", #selector(redo))
@@ -810,7 +785,8 @@ final class SelectionView: NSView {
         }
         updateToolbarSize()
         addSubview(toolbar)
-        if case .screenshot = mode { buildColors(); buildMosaicOptions() }
+        colorPalette.isHidden = true
+        if case .screenshot = mode { buildColors(); buildStrokeOptions() }
     }
 
     private func updateToolbarSize() {
@@ -826,17 +802,32 @@ final class SelectionView: NSView {
         toolbar.frame.size = CGSize(width: width, height: max(38, contentHeight + insets.top + insets.bottom))
     }
 
-    private func buildMosaicOptions() {
+    private func buildStrokeOptions() {
+        penOptions.identifier = NSUserInterfaceItemIdentifier("pen-options")
         mosaicOptions.identifier = NSUserInterfaceItemIdentifier("mosaic-options")
-        mosaicOptions.material = .popover
-        mosaicOptions.blendingMode = .withinWindow
-        mosaicOptions.state = .active
-        mosaicOptions.wantsLayer = true
-        mosaicOptions.layer!.cornerRadius = 8
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 6
+        for panel in [penOptions, mosaicOptions] {
+            panel.material = .popover
+            panel.blendingMode = .withinWindow
+            panel.state = .active
+            panel.wantsLayer = true
+            panel.layer!.cornerRadius = 10
+            panel.isHidden = true
+            addSubview(panel)
+        }
+
+        penWidth.slider.identifier = NSUserInterfaceItemIdentifier("pen-width")
+        penWidth.slider.refusesFirstResponder = true
+        penWidth.slider.setAccessibilityLabel(L("线宽"))
+        penOptions.frame.size = CGSize(width: penWidth.frame.width + 20, height: penWidth.frame.height + 8)
+        penWidth.setFrameOrigin(CGPoint(x: 10, y: 4))
+        penOptions.addSubview(penWidth)
+
+        mosaicBrush.slider.identifier = NSUserInterfaceItemIdentifier("mosaic-brush-size")
+        mosaicBrush.color = .systemGray
+        mosaicBrush.slider.refusesFirstResponder = true
+        mosaicBrush.slider.setAccessibilityLabel(L("笔刷"))
+        mosaicBrush.setFrameOrigin(CGPoint(x: 10, y: 4))
+        mosaicOptions.addSubview(mosaicBrush)
         mosaicShapePicker.identifier = NSUserInterfaceItemIdentifier("mosaic-shape")
         mosaicShapePicker.focusRingType = .none
         mosaicShapePicker.controlSize = .large
@@ -848,38 +839,26 @@ final class SelectionView: NSView {
         mosaicShapePicker.selectedSegment = MosaicShape.allCases.firstIndex(of: mosaicShape)!
         mosaicShapePicker.target = self
         mosaicShapePicker.action = #selector(selectMosaicShape)
-        mosaicShapePicker.setAccessibilityLabel(L("马赛克方式"))
-        mosaicShapePicker.widthAnchor.constraint(equalToConstant: max(120, mosaicShapePicker.intrinsicContentSize.width)).isActive = true
-        mosaicShapePicker.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        stack.addArrangedSubview(mosaicShapePicker)
-        func picker(_ control: NSPopUpButton, id: String, title: String, values: [Int], selected: Int, unit: String, action: Selector) {
-            let label = NSTextField(labelWithString: title)
-            label.font = .systemFont(ofSize: 11)
-            label.widthAnchor.constraint(equalToConstant: max(26, label.intrinsicContentSize.width)).isActive = true
-            stack.addArrangedSubview(label)
-            control.identifier = NSUserInterfaceItemIdentifier(id)
-            control.focusRingType = .none
-            control.controlSize = .small
-            control.bezelStyle = .texturedRounded
-            control.font = .systemFont(ofSize: 12)
-            control.addItems(withTitles: values.map { "\($0) \(unit)" })
-            control.selectItem(withTitle: "\(selected) \(unit)")
-            control.target = self
-            control.action = action
-            control.setAccessibilityLabel(L("马赛克\(title)"))
-            control.widthAnchor.constraint(equalToConstant: 78).isActive = true
-            control.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            stack.addArrangedSubview(control)
-        }
-        picker(mosaicBrushPicker, id: "mosaic-brush-size", title: L("笔刷"), values: [8, 16, 24, 32, 48, 64, 96], selected: Int(mosaicBrushSize), unit: "pt", action: #selector(selectMosaicBrush))
-        picker(mosaicSizePicker, id: "mosaic-block-size", title: L("颗粒"), values: [4, 8, 12, 16, 24, 32], selected: Int(mosaicSize), unit: "px", action: #selector(selectMosaicSize))
-        mosaicBrushPicker.isEnabled = mosaicShape == .brush
-        let size = stack.fittingSize
-        stack.frame = CGRect(x: 8, y: 5, width: size.width, height: max(28, size.height))
-        mosaicOptions.frame.size = CGSize(width: size.width + 16, height: max(38, size.height + 10))
-        mosaicOptions.addSubview(stack)
-        mosaicOptions.isHidden = true
-        addSubview(mosaicOptions)
+        mosaicShapePicker.setAccessibilityLabel(L("遮盖方式"))
+        mosaicOptions.addSubview(mosaicShapePicker)
+        layoutMosaicOptions()
+    }
+
+    private func layoutMosaicOptions() {
+        mosaicBrush.isHidden = mosaicShape != .brush
+        let width = max(mosaicBrush.frame.width, mosaicShapePicker.intrinsicContentSize.width)
+        let top = mosaicBrush.isHidden ? 5 : mosaicBrush.frame.maxY + 4
+        mosaicShapePicker.frame = CGRect(x: 10, y: top, width: width, height: 28)
+        mosaicOptions.frame.size = CGSize(width: width + 20, height: mosaicShapePicker.frame.maxY + 5)
+    }
+
+    private func positionOptions(_ panel: NSView, under button: NSButton) {
+        toolbar.layoutSubtreeIfNeeded()
+        let center = convert(button.bounds, from: button).midX
+        let x = min(max(center - panel.frame.width / 2, 8), max(8, bounds.width - panel.frame.width - 8))
+        let below = toolbar.frame.maxY + 6
+        let y = below + panel.frame.height <= bounds.height - 8 ? below : toolbar.frame.minY - panel.frame.height - 6
+        panel.setFrameOrigin(CGPoint(x: x, y: max(8, y)))
     }
 
     func setRecordingMode(_ mode: RecordingMode) {
@@ -926,15 +905,8 @@ final class SelectionView: NSView {
 
     @objc private func selectMosaicShape(_ sender: NSSegmentedControl) {
         mosaicShape = MosaicShape.allCases[sender.selectedSegment]
-        mosaicBrushPicker.isEnabled = mosaicShape == .brush
-        window?.makeFirstResponder(self)
-    }
-    @objc private func selectMosaicBrush(_ sender: NSPopUpButton) {
-        mosaicBrushSize = CGFloat([8, 16, 24, 32, 48, 64, 96][sender.indexOfSelectedItem])
-        window?.makeFirstResponder(self)
-    }
-    @objc private func selectMosaicSize(_ sender: NSPopUpButton) {
-        mosaicSize = CGFloat([4, 8, 12, 16, 24, 32][sender.indexOfSelectedItem])
+        layoutMosaicOptions()
+        positionOptions(mosaicOptions, under: buttons["mosaic"]!)
         window?.makeFirstResponder(self)
     }
 
@@ -960,7 +932,6 @@ final class SelectionView: NSView {
             swatch.frame = CGRect(x: 6 + index * 28, y: 4, width: 28, height: 28)
             colorPalette.addSubview(swatch)
         }
-        colorPalette.isHidden = true
         addSubview(colorPalette)
     }
 
@@ -990,24 +961,25 @@ final class SelectionView: NSView {
             buttons["start"]?.contentTintColor = .systemRed
             buttons["start-fixed-capture"]?.contentTintColor = .systemGreen
         }
-        mosaicOptions.isHidden = toolbar.isHidden || tool != .mosaic
-        if !mosaicOptions.isHidden {
-            let x = min(max(toolbar.frame.minX, 8), max(8, bounds.width - mosaicOptions.frame.width - 8))
-            let below = toolbar.frame.maxY + 6
-            let y = below + mosaicOptions.frame.height <= bounds.height - 8 ? below : toolbar.frame.minY - mosaicOptions.frame.height - 6
-            mosaicOptions.setFrameOrigin(CGPoint(x: x, y: max(8, y)))
+        if !colorPalette.isHidden { positionOptions(colorPalette, under: buttons["color"]!) }
+        penOptions.isHidden = toolbar.isHidden || tool != .pen || !colorPalette.isHidden
+        if !penOptions.isHidden {
+            penWidth.color = color
+            positionOptions(penOptions, under: buttons["pen"]!)
         }
+        mosaicOptions.isHidden = toolbar.isHidden || tool != .mosaic
+        if !mosaicOptions.isHidden { positionOptions(mosaicOptions, under: buttons["mosaic"]!) }
         layoutQRCodeStatus()
         updateCursor()
         updatePointerOverlay()
         updateSelectionGeometry()
-        let hasAnnotationDrawing = !selection.isEmpty && (!annotations.isEmpty || currentAnnotation != nil || renderingFailed)
+        let hasAnnotationDrawing = !selection.isEmpty && (!annotations.isEmpty || currentAnnotation != nil)
         drawingOverlay.isHidden = !hasAnnotationDrawing
         drawingOverlay.needsDisplay = hasAnnotationDrawing
     }
 
     @objc private func recognizeQRCode() {
-        guard !finished, !renderingFailed, !selection.isEmpty, drag == nil, qrCodeTask == nil else { return }
+        guard !finished, !selection.isEmpty, drag == nil, qrCodeTask == nil else { return }
         finishTextEditing()
         tool = nil
         selectedAnnotationIndex = nil
@@ -1016,9 +988,16 @@ final class SelectionView: NSView {
         qrCodeSelection = selection
         showQRCodeStatus(L("正在识别二维码…"))
         buttons["qr-code"]!.isEnabled = false
-        qrCodeTask = Task { [weak self, image, crop = pixelSelection] in
+        qrCodeTask = Task { [weak self, image, crop = pixelSelection, annotations] in
             do {
-                guard let cropped = image.cropping(to: crop) else { throw AnnotationRenderError.invalidCrop }
+                try Task.checkCancellation()
+                let cropped: CGImage
+                if annotations.isEmpty {
+                    guard let region = image.cropping(to: crop) else { throw AnnotationRenderError.invalidCrop }
+                    cropped = region
+                } else {
+                    cropped = try renderAnnotatedImage(image, crop: crop, annotations: annotations)
+                }
                 let contents = try await QRCodeRecognition.contents(in: cropped)
                 try Task.checkCancellation()
                 guard let self, !self.finished else { return }
@@ -1111,6 +1090,7 @@ final class SelectionView: NSView {
     }
 
     @objc private func selectTool(_ sender: NSButton) {
+        clearQRCodeStatus()
         finishTextEditing()
         selectedAnnotationIndex = nil
         let id = sender.identifier!.rawValue
@@ -1118,14 +1098,9 @@ final class SelectionView: NSView {
         colorPalette.isHidden = true
         updateSelection()
     }
-    @objc private func showColors(_ sender: NSButton) {
-        let buttonRect = convert(sender.bounds, from: sender)
-        let x = min(max(buttonRect.midX - colorPalette.frame.width / 2, 8), bounds.width - colorPalette.frame.width - 8)
-        let below = toolbar.frame.maxY + 6
-        let y = below + colorPalette.frame.height <= bounds.height - 8 ? below : toolbar.frame.minY - colorPalette.frame.height - 6
-        colorPalette.setFrameOrigin(CGPoint(x: x, y: max(8, y)))
+    @objc private func showColors() {
         colorPalette.isHidden.toggle()
-        updateCursor()
+        updateSelection()
     }
     @objc private func selectColor(_ sender: NSButton) {
         color = colors[sender.tag].1
@@ -1134,7 +1109,7 @@ final class SelectionView: NSView {
         updateSelection()
     }
     @objc private func selectFontSize(_ sender: NSPopUpButton) {
-        fontSize = CGFloat([12, 16, 20, 24, 32, 48, 64, 96][sender.indexOfSelectedItem])
+        fontSize = CGFloat(sender.selectedItem!.tag)
         updateTextStyle()
         if let textEditor { window?.makeFirstResponder(textEditor) }
     }
@@ -1175,7 +1150,7 @@ final class SelectionView: NSView {
     @objc private func save() { finish(.save) }
     @objc private func confirm() { finish(.copy) }
     private func finish(_ action: ScreenshotAction) {
-        guard !finished, !renderingFailed, !selection.isEmpty, drag == nil else { return }
+        guard !finished, !selection.isEmpty, drag == nil else { return }
         clearQRCodeStatus()
         finishTextEditing()
         finished = true
@@ -1203,7 +1178,7 @@ final class SelectionView: NSView {
         tool = .text
         color = annotation.color
         fontSize = annotation.fontSize * scale
-        fontSizePicker.selectItem(withTitle: "\(Int(fontSize)) pt")
+        fontSizePicker.selectItem(withTag: Int(fontSize))
         let editor = AnnotationTextEditor(annotation: annotation, maximumWidth: pixelSelection.width - origin.x,
                                           maximumHeight: pixelSelection.height - origin.y)
         textEditor = editor

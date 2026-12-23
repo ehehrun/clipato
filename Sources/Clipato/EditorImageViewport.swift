@@ -8,13 +8,12 @@ struct EditorImageViewport: NSViewRepresentable {
     let color: NSColor
     var allowsAnnotation = true
     var fontSize: CGFloat = 48
+    var penWidth: CGFloat = 4
     var mosaicShape = MosaicShape.rectangle
     var mosaicBrushSize: CGFloat = 48
-    var mosaicSize: CGFloat = 16
     var onAnnotationChange: (AnnotationChange) -> Void = { _ in }
     var onCanvasReady: (EditorImageCanvas) -> Void = { _ in }
     var onTextEditing: (Bool) -> Void = { _ in }
-    var onRenderError: (Error) -> Void = { _ in }
     @Binding var zoom: CGFloat
     let minimumZoom: CGFloat
     let maximumZoom: CGFloat
@@ -31,7 +30,6 @@ struct EditorImageViewport: NSViewRepresentable {
         scrollView.canvas.onAnnotation = { _ in }
         scrollView.canvas.onAnnotationChange = { _ in }
         scrollView.canvas.onTextEditing = { _ in }
-        scrollView.canvas.onRenderError = { _ in }
     }
 
     func updateNSView(_ scrollView: EditorScrollView, context: Context) {
@@ -41,18 +39,22 @@ struct EditorImageViewport: NSViewRepresentable {
         scrollView.canvas.onAnnotation = onAnnotation
         scrollView.canvas.onAnnotationChange = onAnnotationChange
         scrollView.canvas.onTextEditing = onTextEditing
-        scrollView.canvas.onRenderError = onRenderError
         scrollView.canvas.updateTextStyle(color: color, fontSize: fontSize)
-        scrollView.canvas.image = image
+        if scrollView.canvas.image !== image {
+            scrollView.canvas.image = image
+            scrollView.canvas.needsDisplay = true
+        }
         scrollView.canvas.annotations = annotations
         scrollView.canvas.tool = tool
         scrollView.canvas.color = color
-        scrollView.canvas.allowsAnnotation = allowsAnnotation
+        if scrollView.canvas.allowsAnnotation != allowsAnnotation {
+            scrollView.canvas.allowsAnnotation = allowsAnnotation
+            scrollView.canvas.needsDisplay = true
+        }
+        scrollView.canvas.penWidth = penWidth
         scrollView.canvas.mosaicShape = mosaicShape
         scrollView.canvas.mosaicBrushSize = mosaicBrushSize
-        scrollView.canvas.mosaicSize = mosaicSize
         scrollView.setZoom(zoom)
-        scrollView.canvas.needsDisplay = true
     }
 }
 
@@ -162,13 +164,7 @@ private final class EditorClipView: NSClipView {
 }
 
 final class EditorImageCanvas: NSView {
-    var image: CGImage {
-        didSet {
-            guard image !== oldValue else { return }
-            mosaicRenderer = nil
-            mosaicRenderFailed = false
-        }
-    }
+    var image: CGImage
     var annotations: [ImageAnnotation] = [] {
         didSet {
             guard annotations != oldValue else { return }
@@ -177,7 +173,6 @@ final class EditorImageCanvas: NSView {
             })
             selectedAnnotationIndex = nil
             textDrag = nil
-            mosaicRenderFailed = false
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
         }
@@ -190,9 +185,9 @@ final class EditorImageCanvas: NSView {
         }
     }
     var color = NSColor.red
+    var penWidth: CGFloat = 4
     var mosaicShape = MosaicShape.rectangle
     var mosaicBrushSize: CGFloat = 48
-    var mosaicSize: CGFloat = 16
     var onAnnotation: (ImageAnnotation) -> Void = { _ in }
     var onAnnotationChange: (AnnotationChange) -> Void = { _ in }
     var allowsAnnotation = true
@@ -200,16 +195,14 @@ final class EditorImageCanvas: NSView {
     var imageScale: CGFloat = 1
     var zoom: CGFloat = 1
     private var currentAnnotation: ImageAnnotation?
+    var isDrawing: Bool { currentAnnotation != nil || textDrag != nil }
     private var textEditor: AnnotationTextEditor?
     private var editingTextIndex: Int?
     private var selectedAnnotationIndex: Int?
     private var textBounds: [Int: CGRect] = [:]
-    private var textDrag: TextDrag?
+    private var textDrag: AnnotationTextDrag?
     private var fontSize: CGFloat = 48
-    private var mosaicRenderer: MosaicRenderer?
-    private var mosaicRenderFailed = false
     var onTextEditing: (Bool) -> Void = { _ in }
-    var onRenderError: (Error) -> Void = { _ in }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
@@ -219,14 +212,6 @@ final class EditorImageCanvas: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private struct TextDrag {
-        let index: Int
-        let before: ImageAnnotation
-        let start: CGPoint
-        let bounds: CGRect
-        var preview: ImageAnnotation
-    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -242,44 +227,19 @@ final class EditorImageCanvas: NSView {
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         context.restoreGState()
-        if !mosaicRenderFailed {
-            do {
-                for (index, annotation) in annotations.enumerated() where index != editingTextIndex {
-                    if let textDrag, textDrag.index == index { try drawAnnotation(textDrag.preview, in: context) }
-                    else { try drawAnnotation(annotation, in: context) }
-                }
-                if let currentAnnotation { try drawAnnotation(currentAnnotation, in: context) }
-            } catch {
-                mosaicRenderFailed = true
-                DispatchQueue.main.async { [weak self] in self?.onRenderError(error) }
-            }
-        }
-        if mosaicRenderFailed {
-            // A failed redaction must never look like a successful, uncovered preview.
-            context.setFillColor(NSColor(Palette.canvas).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        } else if allowsAnnotation, let selectedAnnotationIndex, selectedAnnotationIndex != editingTextIndex {
+        drawAnnotations(annotations, in: context, image: image, current: currentAnnotation,
+                        editingTextIndex: editingTextIndex, textDrag: textDrag)
+        if allowsAnnotation, let selectedAnnotationIndex, selectedAnnotationIndex != editingTextIndex {
             var bounds = annotations[selectedAnnotationIndex].selectionBounds(textBounds: textBounds[selectedAnnotationIndex] ?? .null)
-            if let textDrag {
-                bounds = bounds.offsetBy(dx: textDrag.preview.points[0].x - textDrag.before.points[0].x,
-                                         dy: textDrag.preview.points[0].y - textDrag.before.points[0].y)
+            if let textDrag, let preview = textDrag.preview {
+                bounds = bounds.offsetBy(dx: preview.points[0].x - textDrag.before.points[0].x,
+                                         dy: preview.points[0].y - textDrag.before.points[0].y)
             }
             context.setStrokeColor(NSColor(Palette.accent).cgColor)
             context.setLineWidth(1 / imageScale)
             context.stroke(bounds.insetBy(dx: -3 / imageScale, dy: -3 / imageScale))
         }
         context.restoreGState()
-    }
-
-    private func drawAnnotation(_ annotation: ImageAnnotation, in context: CGContext) throws {
-        guard annotation.tool == .mosaic else { annotation.stroke(in: context); return }
-        let renderer: MosaicRenderer
-        if let mosaicRenderer { renderer = mosaicRenderer }
-        else {
-            renderer = try MosaicRenderer(image: image)
-            mosaicRenderer = renderer
-        }
-        try renderer.draw(annotation, in: context)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -296,8 +256,7 @@ final class EditorImageCanvas: NSView {
             if annotation.tool == .text {
                 if event.clickCount > 1 { beginTextEditing(annotation, index: index) }
                 else {
-                    textDrag = TextDrag(index: index, before: annotation, start: point,
-                                        bounds: textBounds[index]!, preview: annotation)
+                    textDrag = AnnotationTextDrag(index: index, before: annotation, start: point, bounds: textBounds[index]!)
                 }
             }
             needsDisplay = true
@@ -308,18 +267,20 @@ final class EditorImageCanvas: NSView {
             beginTextEditing(at: point)
             return
         }
-        currentAnnotation = ImageAnnotation(tool: tool, points: [point], color: color,
-                                            width: tool == .mosaic ? mosaicBrushSize : max(1, CGFloat(max(image.width, image.height)) / 300),
-                                            mosaicShape: mosaicShape, mosaicSize: mosaicSize)
+        let width: CGFloat = switch tool {
+        case .pen: penWidth
+        case .mosaic: mosaicBrushSize
+        default: max(1, CGFloat(max(image.width, image.height)) / 300)
+        }
+        currentAnnotation = ImageAnnotation(tool: tool, points: [point], color: color, width: width, mosaicShape: mosaicShape)
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
         if var drag = textDrag {
             let point = imagePoint(convert(event.locationInWindow, from: nil))
-            drag.preview = point == drag.start ? drag.before : drag.before.movedText(
-                by: CGPoint(x: point.x - drag.start.x, y: point.y - drag.start.y),
-                within: CGRect(x: 0, y: 0, width: image.width, height: image.height), textBounds: drag.bounds)
+            drag.update(to: point, scale: imageScale, within: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            guard drag.preview != nil else { return }
             textDrag = drag
             if window != nil { NSCursor.closedHand.set() }
             needsDisplay = true
@@ -339,8 +300,12 @@ final class EditorImageCanvas: NSView {
         if textDrag != nil || currentAnnotation?.tool == .mosaic { mouseDragged(with: event) }
         if let drag = textDrag {
             textDrag = nil
-            if drag.preview != drag.before { commit(.replace(index: drag.index, before: drag.before, after: drag.preview)) }
-            window?.invalidateCursorRects(for: self)
+            guard let preview = drag.preview else {
+                beginTextEditing(drag.before, index: drag.index)
+                textEditor?.placeCaret(atWindowPoint: event.locationInWindow)
+                return
+            }
+            if preview != drag.before { commit(.replace(index: drag.index, before: drag.before, after: preview)) }
         } else if let annotation = currentAnnotation, annotation.isDrawable {
             commit(.add(annotation))
         }
@@ -466,7 +431,6 @@ final class EditorImageCanvas: NSView {
     }
 
     func cancelStroke() {
-        if currentAnnotation != nil { mosaicRenderFailed = false }
         currentAnnotation = nil
         textDrag = nil
         window?.invalidateCursorRects(for: self)

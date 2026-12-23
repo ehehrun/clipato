@@ -189,7 +189,7 @@
 "导出到保管箱失败：%@" = "Could not export to the Vault: %@";
 "打开屏幕录制权限设置" = "Open Screen Recording Permissions";
 "首次使用" = "Getting Started";
-"马赛克方式" = "Mosaic Mode";
+"遮盖方式" = "Redaction Mode";
 "已选 %lld" = "%lld selected";
 "选择录屏保存位置" = "Choose Recording Save Location";
 "倒序 · 新到旧" = "Descending · Newest First";
@@ -341,7 +341,7 @@
 "超限时，自动清理只处理符合条件的最早图片，不删除录屏或本次新图。收藏图片默认保留；关闭收藏保护后才参与清理。移除的图片可从废纸篓恢复，清空废纸篓后才会释放磁盘空间。" = "When over the limit, cleanup only removes the oldest eligible images, never recordings or newly added images. Images in collections are protected by default and become eligible only if protection is turned off. Removed images can be recovered from Trash; disk space is freed when Trash is emptied.";
 "H.264 编码器无法写入画面。" = "The H.264 encoder could not write a frame.";
 "%@ · macOS 14+ · 数据保存在本机\n截图、录屏完成后不会自动打开控制台；请从状态栏菜单打开。\n跨屏选区、OCR 与音频录制暂未加入。" = "%@ · macOS 14+ · Your data stays on this Mac\nThe console stays closed after a screenshot or recording. Open it from the menu bar.\nSelections spanning displays, OCR, and audio recording are not yet supported.";
-"文字 · 拖动移动 · 双击编辑 · ⌘Enter 完成" = "Text · Drag to move · Double-click to edit · ⌘Enter to finish";
+"文字 · 拖动移动 · 单击编辑 · ⌘Enter 完成" = "Text · Drag to move · Click to edit · ⌘Enter to finish";
 "新建收藏夹" = "New Collection";
 "时间" = "Date";
 "未归类仅显示尚未加入任何收藏夹的内容" = "Unfiled shows only items that are not in any collection";
@@ -359,7 +359,7 @@
 "4 帧 / 秒" = "4 frames / second";
 "拼图 · %lld 张" = "Collage · %lld images";
 "接缝调整尚未保存，关闭后会丢弃本次工作台内容。" = "Your seam adjustments have not been saved. Closing will discard this workspace.";
-"马赛克" = "Mosaic";
+"毛玻璃打码" = "Frosted Glass Redaction";
 "%lld 张" = "%lld images";
 "无法读取图片收藏状态。" = "Could not read the image's collection membership.";
 "移动截图选框" = "Move Capture Area";
@@ -630,13 +630,13 @@
 "视频最大尺寸须为 2 到 4096 px；GIF 最小可为 1 px。" = "The maximum video dimension must be 2–4096 px; GIF can be as small as 1 px.";
 "图片写入未完成：%@" = "The image could not be fully written: %@";
 "画笔" = "Pen";
+"线宽" = "Line Width";
 "保护有颜色标签的图片" = "Protect images with color tags";
 "保管箱不可用，请先处理读取错误。" = "The Vault is unavailable. Resolve the read error first.";
 "截图与录屏需要屏幕录制权限，不采集系统音频或麦克风。系统请求时允许 Clipato；如果系统要求重启应用，退出后重新打开。全局快捷键无需辅助功能权限。" = "Screenshots and recordings require Screen Recording permission. Clipato captures neither system audio nor microphone input. Allow Clipato when prompted. If macOS asks you to restart the app, quit and reopen it. Global shortcuts do not require Accessibility permission.";
 "%@ · 将图片或录屏拖到此处加入收藏夹" = "%@ · Drag images or recordings here to add to this collection";
 "已选 %lld 项" = "%lld items selected";
 "自动拼接" = "Auto Stitch";
-"马赛克%@" = "Mosaic %@";
 "视频结束时间早于最后一帧，无法保存完整录制。" = "The video end time precedes its last frame. The complete recording cannot be saved.";
 "概览" = "Overview";
 "卡片" = "Cards";
@@ -645,7 +645,6 @@
 "关键帧视频" = "Keyframe Video";
 "截图 1" = "Screenshot 1";
 "冰川蓝" = "Glacier Blue";
-"颗粒" = "Pixel Size";
 "Clipato · 通用设置" = "Clipato · General Settings";
 "内容暂不可用" = "Content Unavailable";
 "没有内容" = "No Content";
@@ -711,7 +710,7 @@
 "点击侧栏「收藏夹」旁的 ＋ 新建；收藏夹平级展示，右键可重命名或删除。将收藏夹拖到行间或列表末尾调整顺序，右键也可上移、下移。" = "Click ＋ beside Collections in the sidebar to create one. Collections appear at one level; right-click to rename or delete. Drag between rows or to the end of the list to reorder, or right-click to move up or down.";
 "拼图工作台" = "Collage Workspace";
 "\n录制标签保存失败：%@" = "\nCould not save recording tags: %@";
-"Delete 删除标注 · 双击文字编辑" = "Delete removes markup · Double-click text to edit";
+"Delete 删除标注 · 单击文字编辑" = "Delete removes markup · Click text to edit";
 "贴图" = "Pin";
 "收藏夹名称" = "Collection Name";
 "暖杏底色 · 焦橙强调" = "Warm apricot · Burnt orange accents";
@@ -780,9 +779,9 @@
 "正序 · 小到大" = "Ascending · Smallest First";
 "保管箱不可用，无法保存长图。请先拷贝图片。" = "The Vault is unavailable. Copy the stitched image before closing.";
 "%lld 段" = "%lld recordings";
-"Delete 删除标注 · 双击文字编辑 · ⌘Enter 完成" = "Delete removes markup · Double-click text to edit · ⌘Enter to finish";
+"Delete 删除标注 · 单击文字编辑 · ⌘Enter 完成" = "Delete removes markup · Click text to edit · ⌘Enter to finish";
 "拖动图片或用方向键移动，每次 1 px，Shift 每次 10 px。其他图片保持原位。" = "Drag images or use arrow keys to move by 1 px; Shift moves by 10 px. Other images stay in place.";
-"拖动涂抹 · ⌘Z 撤销 · ⇧⌘Z 重做" = "Drag to apply · ⌘Z Undo · ⇧⌘Z Redo";
+"用周围颜色生成不透明的毛玻璃效果，打码区域内的原图不参与取色" = "Creates an opaque frosted glass effect using only colors from outside the redacted area.";
 "媒体容量已超出上限 %@。" = "Media storage is %@ over the limit.";
 "%@（已加入 %lld/%lld）" = "%@ (%lld/%lld added)";
 "宽高联动，保持原图比例；单边最大 8192 px。" = "Width and height stay linked to the original aspect ratio, up to 8192 px per side.";
@@ -798,7 +797,6 @@
 "截一张" = "Capture";
 "清除标签" = "Clear Tags";
 "收藏夹归类" = "Collection Membership";
-"涂抹方式" = "Application Mode";
 "输出为白色背景 PNG，单张元素等比缩放。" = "Exports a PNG with a white background. Each image is scaled proportionally.";
 "颜色标签" = "Color Tags";
 "关闭 Esc" = "Close Esc";
