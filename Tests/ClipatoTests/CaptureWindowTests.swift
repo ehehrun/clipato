@@ -20,6 +20,20 @@ final class CaptureWindowTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
+    func testConsoleParticipatesInNormalWindowSwitchingWithFullSizeContent() {
+        _ = NSApplication.shared
+        let window = ConsoleWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 790))
+        defer { window.close() }
+
+        XCTAssertEqual(window.level, .normal)
+        XCTAssertTrue(window.collectionBehavior.contains([.managed, .primary, .participatesInCycle]))
+        XCTAssertTrue(window.collectionBehavior.intersection([.stationary, .transient, .canJoinAllSpaces, .ignoresCycle]).isEmpty)
+        XCTAssertEqual(window.tabbingMode, .disallowed)
+        XCTAssertFalse(window.hidesOnDeactivate)
+        XCTAssertTrue(window.styleMask.contains([.titled, .fullSizeContentView, .miniaturizable, .resizable]))
+        XCTAssertFalse(window.isVisible)
+    }
+
     func testCaptureWorkspaceUsesIndependentWindowBehaviorForMissionControl() throws {
         _ = NSApplication.shared
         let window: NSWindow = EscapeClosingWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 480))

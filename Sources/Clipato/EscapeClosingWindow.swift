@@ -5,8 +5,9 @@ class EscapeClosingWindow: NSWindow {
     var onEscape: (() -> Bool)?
     private var handledSpace = false
 
-    convenience init(contentRect: CGRect) {
-        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+    convenience init(contentRect: CGRect, additionalStyle: NSWindow.StyleMask = []) {
+        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .resizable, .miniaturizable, additionalStyle],
+                  backing: .buffered, defer: false)
         collectionBehavior = [.primary, .managed, .participatesInCycle]
         tabbingMode = .disallowed
     }

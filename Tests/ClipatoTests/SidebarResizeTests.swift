@@ -41,12 +41,7 @@ final class SidebarResizeTests: XCTestCase {
                                 onResizeEnd: @escaping (CGFloat) -> Void)
         -> (window: ConsoleWindow, content: SidebarMouseSink, handle: SidebarResizeHandleView) {
         _ = NSApplication.shared
-        let window = ConsoleWindow(contentRect: CGRect(x: -20000, y: -20000, width: 1200, height: 790),
-                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                   backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        let window = ConsoleWindow(contentRect: CGRect(x: -20000, y: -20000, width: 1200, height: 790))
         window.alphaValue = 0
         window.animationBehavior = .none
         let content = SidebarMouseSink(frame: CGRect(x: 0, y: 0, width: 1200, height: 790))
@@ -363,12 +358,7 @@ final class SidebarResizeTests: XCTestCase {
 
         let host = NSHostingView(rootView: MainView(model: model).defaultAppStorage(defaults))
         host.safeAreaRegions = []
-        let window = ConsoleWindow(contentRect: CGRect(x: -20000, y: -20000, width: 1020, height: 700),
-                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                   backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        let window = ConsoleWindow(contentRect: CGRect(x: -20000, y: -20000, width: 1020, height: 700))
         window.alphaValue = 0
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: .aqua)

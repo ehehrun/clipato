@@ -1,12 +1,48 @@
 import AppKit
 import ClipatoCore
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import Clipato
 
 @MainActor
 final class GIFCompressionModelTests: XCTestCase {
+    func testOversizedGIFPreviewStaysInsideCardWhenResizingAndSwitchingImages() throws {
+        _ = NSApplication.shared
+        func preview(_ image: NSImage) -> some View {
+            Color.clear.overlay {
+                GIFCompressionAnimation(image: image, isActive: true, animates: true, accessibilityLabel: "GIF")
+                    .padding(12)
+            }
+        }
+        func imageView(in view: NSView) -> GIFCompressionImageView? {
+            if let preview = view as? GIFCompressionImageView { return preview }
+            for child in view.subviews {
+                if let preview = imageView(in: child) { return preview }
+            }
+            return nil
+        }
+
+        let landscape = try XCTUnwrap(NSImage(contentsOf: makeGIF(width: 960, height: 540)))
+        let portrait = try XCTUnwrap(NSImage(contentsOf: makeGIF(width: 540, height: 960)))
+        let host = NSHostingView(rootView: preview(landscape))
+        host.sizingOptions = []
+        for image in [landscape, portrait] {
+            host.rootView = preview(image)
+            for width in [CGFloat(420), 760, 300] {
+                host.setFrameSize(NSSize(width: width, height: 300))
+                host.layoutSubtreeIfNeeded()
+                let view = try XCTUnwrap(imageView(in: host))
+                XCTAssertTrue(view.image === image)
+                XCTAssertEqual(view.convert(view.bounds, to: host), host.bounds.insetBy(dx: 12, dy: 12))
+                XCTAssertEqual(view.imageScaling, .scaleProportionallyDown)
+                XCTAssertEqual(view.imageAlignment, .alignCenter)
+                XCTAssertTrue(view.clipsToBounds)
+            }
+        }
+    }
+
     func testParameterChangesPublishOnlyTheLatestCompleteGIFAndHideRemovesItsTemporaryFile() async throws {
         let source = try makeGIF()
         let model = GIFCompressionModel(sourceURL: source)
@@ -100,17 +136,17 @@ final class GIFCompressionModelTests: XCTestCase {
         XCTAssertFalse(model.isProcessing, "GIF processing did not finish")
     }
 
-    private func makeGIF() throws -> URL {
+    private func makeGIF(width: Int = 32, height: Int = 16) throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Clipato.GIFCompressionModelTests.\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         addTeardownBlock { try FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("source.gif")
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 6, nil))
         for index in 0..<6 {
-            let context = try XCTUnwrap(CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 128,
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.setFillColor(CGColor(red: Double(index) / 6, green: 0.5, blue: 0.8, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 32, height: 16))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()),
                 [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
         }

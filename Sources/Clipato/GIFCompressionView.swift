@@ -388,7 +388,7 @@ struct GIFCompressionView: View {
     }
 }
 
-private struct GIFCompressionAnimation: NSViewRepresentable {
+struct GIFCompressionAnimation: NSViewRepresentable {
     let image: NSImage
     let isActive: Bool
     let animates: Bool
@@ -396,6 +396,12 @@ private struct GIFCompressionAnimation: NSViewRepresentable {
 
     func makeNSView(context: Context) -> GIFCompressionImageView {
         GIFCompressionImageView(frame: .zero)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: GIFCompressionImageView, context: Context) -> CGSize? {
+        // The preview card sets the viewport. NSImageView scales the animation inside it.
+        guard let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
     }
 
     func updateNSView(_ view: GIFCompressionImageView, context: Context) {
@@ -416,13 +422,14 @@ private struct GIFCompressionAnimation: NSViewRepresentable {
     }
 }
 
-private final class GIFCompressionImageView: NSImageView {
+final class GIFCompressionImageView: NSImageView {
     var isPreviewActive = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         imageScaling = .scaleProportionallyDown
         imageAlignment = .alignCenter
+        clipsToBounds = true
         isEditable = false
         focusRingType = .none
         setAccessibilityLabel(L("GIF 动画预览"))

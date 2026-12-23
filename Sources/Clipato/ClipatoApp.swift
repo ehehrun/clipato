@@ -500,20 +500,15 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let window: NSWindow
         if let mainWindow { window = mainWindow }
         else {
-            let console = ConsoleWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 790), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            let console = ConsoleWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 790))
             console.onSpace = { [weak self] in
                 guard let self else { return false }
                 return self.previewSelectedImage()
             }
             console.onEscape = { [weak self] in self?.model.imageProcessingRoute != nil }
             window = console
-            window.title = "Clipato"
-            window.titleVisibility = .hidden
             window.backgroundColor = NSColor(Palette.background)
-            window.titlebarAppearsTransparent = true
-            window.isReleasedWhenClosed = false
             window.delegate = self
-            window.minSize = CGSize(width: 1020, height: 700)
             window.center()
             mainWindow = window
         }
@@ -632,6 +627,9 @@ final class ClipatoDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func applicationDidResignActive(_ notification: Notification) {
         model.shortcuts.endRecording()
+        guard let mainWindow, mainWindow.isVisible, !mainWindow.isMiniaturized,
+              mainWindow.isOnActiveSpace, !mainWindow.styleMask.contains(.fullScreen) else { return }
+        mainWindow.orderBack(nil)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

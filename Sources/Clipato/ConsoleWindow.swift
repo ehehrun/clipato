@@ -4,6 +4,16 @@ final class ConsoleWindow: EscapeClosingWindow {
     weak var sidebarResizeHandle: SidebarResizeHandleView?
     private weak var resizingSidebar: SidebarResizeHandleView?
 
+    convenience init(contentRect: CGRect) {
+        self.init(contentRect: contentRect, additionalStyle: .fullSizeContentView)
+        level = .normal
+        title = "Clipato"
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isReleasedWhenClosed = false
+        minSize = CGSize(width: 1020, height: 700)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
